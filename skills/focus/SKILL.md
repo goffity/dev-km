@@ -33,8 +33,16 @@ user-invocable: true
 
 ```bash
 export TZ='Asia/Bangkok'
-echo "=== Current Focus ==="
-cat docs/current.md
+echo "=== Current Focus (from branch) ==="
+if ISSUE=$(~/.claude/skills/dev-km/scripts/current-ticket.sh); then
+  echo "ticket: $ISSUE"
+  case "$ISSUE" in
+    \#*) gh issue view "${ISSUE#\#}" --json title,state ;;
+    *)   ~/.claude/skills/dev-km/scripts/jira-client.sh get "$ISSUE" ;;   # summary/status
+  esac
+else
+  echo "no ticket on this branch (exit 1 = none, 2 = ambiguous) → new focus"
+fi
 
 echo ""
 echo "=== Git Status ==="
@@ -44,12 +52,16 @@ git status --short
 
 ### Step 2: Handle Existing Focus
 
-ถ้า `STATE` ไม่ใช่ `ready` หรือ `completed`:
+> `docs/current.md` is no longer read or written — focus = the ticket in the current branch name.
+
+ถ้า current branch resolve เป็น ticket ได้ (Step 1, exit 0) → ใช้ title/status จาก tracker (output ของ Step 1) แล้วถาม
+(exit 2 = branch มีหลาย ticket → ถาม user ว่าตัวไหน; exit 1 = ไม่มี focus → ไป Step 3):
 
 ```
-มี focus อยู่แล้ว:
-TASK: [current task]
-STATE: [current state]
+มี focus อยู่แล้ว (จาก branch):
+ISSUE: [ticket]
+TASK: [title from tracker]
+STATE: [status from tracker]
 
 ต้องการ:
 1. ทำต่องานเดิม (keep)
@@ -69,22 +81,8 @@ STATE: [current state]
 
 ### Step 3.3: Check Language Setting
 
-```bash
-CURRENT_LANG=$(grep "^LANGUAGE:" docs/current.md 2>/dev/null | cut -d: -f2 | xargs)
-echo "Current language: ${CURRENT_LANG:-not set}"
-```
-
-ถ้า LANGUAGE ยังไม่ได้ตั้งค่า (ไม่มี field หรือค่าเป็น `-`) ให้ถามผู้ใช้ด้วย AskUserQuestion:
-
-```
-ภาษาสำหรับ output (Language for generated output):
-1. English (en)
-2. ภาษาไทย (th)
-```
-
-เก็บค่าที่เลือกไว้ใช้ใน Step 7
-
-ถ้ามีค่าอยู่แล้ว → ใช้ค่าเดิม ไม่ต้องถามซ้ำ
+ภาษาเป็น project setting — ตาม CLAUDE.md ของ project (fallback `DEVKM_LANG`, then `en`)
+ดู `references/bash-helpers.md` → Language Detection. ไม่ต้องถาม user และไม่ต้องเก็บค่าไว้ในไฟล์
 
 ### Step 3.5: Choose Issue Tracker
 
@@ -116,7 +114,7 @@ For Jira-specific paths (B and C), see `jira-paths.md`.
 
 ## Language Setting
 
-> Check `LANGUAGE` in `docs/current.md`. If `th`, translate output per `references/language-guide.md`. See `references/bash-helpers.md` for detection snippet.
+> **Language:** follow the project's CLAUDE.md (fallback `DEVKM_LANG`, then `en`) — see `references/bash-helpers.md` → Language Detection. If Thai, translate output per `references/language-guide.md`.
 
 ---
 
@@ -160,6 +158,8 @@ export TZ='Asia/Bangkok'
 
 gh issue create \
   --title "[type]: [descriptive title]" \
+  --label "[label]" \
+  --assignee @me \
   --body "$(cat <<EOF
 ## Overview
 
@@ -196,6 +196,36 @@ EOF
 ```
 
 เก็บ issue number ที่ได้ (เช่น `#123`) ไว้ใช้ใน Step 6
+
+**Label ตาม type (ต้องใส่ทุกครั้ง — ห้ามสร้าง issue เปล่า ๆ):**
+
+| Type | `--label` | Issue Type (org) |
+|------|-----------|------------------|
+| feat | `enhancement` | Feature |
+| fix | `bug` | Bug |
+| refactor / test / chore | `enhancement` | Task |
+| docs | `documentation` | Task |
+
+ถ้า repo ไม่มี label นั้น: `gh label list` แล้วเลือกที่ใกล้เคียง หรือสร้างด้วย `gh label create`
+
+### Step 5.3: Set Issue Type (GitHub org issue types)
+
+`gh issue create/edit` ยังไม่มี flag สำหรับ issue type → ต้องใช้ GraphQL:
+
+```bash
+# หา id ของ type ใน org (ทำครั้งเดียวต่อ org แล้วจำไว้ได้)
+gh api graphql -f query='{ organization(login:"[org]"){ issueTypes(first:20){ nodes{ id name } } } }' \
+  -q '.data.organization.issueTypes.nodes[] | "\(.name) \(.id)"'
+
+ISSUE_ID=$(gh issue view "$ISSUE_NUMBER" --json id -q .id)
+gh api graphql \
+  -f query='mutation($id:ID!,$t:ID!){ updateIssue(input:{id:$id, issueTypeId:$t}){ issue{ number issueType{ name } } } }' \
+  -f id="$ISSUE_ID" -f t="[ISSUE_TYPE_ID]"
+```
+
+mushpay org: Task `IT_kwDOEupo0M4CJ2xa` · Bug `IT_kwDOEupo0M4CJ2xb` · Feature `IT_kwDOEupo0M4CJ2xc`
+
+ถ้า repo มี GitHub Project ให้เพิ่มด้วย: `gh project item-add [number] --owner [org] --url [issue-url]`
 
 ### Step 5.5: Auto-assign Issue (GitHub)
 
@@ -256,39 +286,27 @@ fi
 - ตัดคำที่ไม่จำเป็นออก (a, an, the)
 - จำกัดความยาวไม่เกิน 30 ตัวอักษร
 
+### Step 6.5: Update Issue with Branch (Required)
+
+หลังสร้าง branch แล้ว **กลับไปอัปเดต issue เสมอ** — ทั้ง issue ที่เพิ่งสร้าง (Step 5) และ issue ที่มีอยู่แล้ว (`/focus #NN`):
+
+```bash
+export TZ='Asia/Bangkok'
+gh issue comment "$ISSUE_NUMBER" --body-file - <<SESSION
+## Session Info
+
+- **Started:** $(date '+%Y-%m-%d %H:%M')
+- **Branch:** \`[type]/[issue-number]-[short-slug]\` (base \`[develop|main]\`)
+- **Status:** In Progress
+SESSION
+```
+
+สำหรับ `/focus #NN` บน issue ที่มีอยู่ ให้เช็ค label / type / assignee ด้วย (Step 5.3, 5.5) — issue ที่คนอื่นหรือ session ก่อนสร้างมักขาด
+เมื่อเปิด PR แล้ว (`/td`) ให้ comment อีกครั้งเป็น `PR: #NN` / `Status: In Review`
+
 ---
 
 ## Step 7: Update Files
-
-**Update `docs/current.md`:**
-
-For GitHub:
-```bash
-export TZ='Asia/Bangkok'
-cat > docs/current.md << EOF
-STATE: working
-TASK: [task description from user]
-SINCE: $(date '+%Y-%m-%d %H:%M')
-ISSUE: #[issue-number]
-BRANCH: [type]/[issue-number]-[short-slug]
-LANGUAGE: [selected-language from Step 3.3, default: en]
-EOF
-```
-
-For Jira:
-```bash
-export TZ='Asia/Bangkok'
-cat > docs/current.md << EOF
-STATE: working
-TASK: [ISSUE_KEY] - [summary]
-SINCE: $(date '+%Y-%m-%d %H:%M')
-ISSUE: [ISSUE_KEY]
-BRANCH: [type]/[ISSUE_KEY]-[short-slug]
-JIRA_URL: https://[domain]/browse/[ISSUE_KEY]
-LANGUAGE: [selected-language from Step 3.3, default: en]
-PLAN: [path to plan file, if any]
-EOF
-```
 
 **Append to `docs/logs/activity.log`:**
 
@@ -347,9 +365,7 @@ echo "$(date '+%Y-%m-%d %H:%M') | working | [task description] ([issue-id])" >> 
 **Title:** [type]: [title]
 **Branch:** [type]/[issue-number]-[short-slug]
 
-STATE: working
-TASK: [task]
-SINCE: [timestamp]
+Status: [state from `gh issue view` — e.g. OPEN]
 
 ### Acceptance Criteria
 - [ ] [criteria 1]
@@ -372,10 +388,6 @@ SINCE: [timestamp]
 **Summary:** [summary]
 **URL:** https://[domain]/browse/[ISSUE_KEY]
 **Branch:** [type]/[ISSUE_KEY]-[short-slug]
-
-STATE: working
-TASK: [ISSUE_KEY] - [summary]
-SINCE: [timestamp]
 
 Status: In Progress
 Assigned to: you
