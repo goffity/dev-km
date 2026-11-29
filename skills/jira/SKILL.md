@@ -33,6 +33,7 @@ user-invocable: true
 | `/jira transitions <key>` | ดู transitions ที่ทำได้ |
 | `/jira transition <key> <id>` | เปลี่ยน status ด้วย transition ID |
 | `/jira comment <key>` | เพิ่ม comment |
+| `/jira set-description <key>` | แทนที่ description ทั้งหมดด้วย markdown (`<markdown\|@file\|@->`) |
 | `/jira add-labels <key>` | เพิ่ม labels |
 | `/jira link <type>` | สร้าง dependency link |
 

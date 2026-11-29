@@ -58,6 +58,28 @@ validate_transition_id() {
     fi
 }
 
+# อ่านข้อความจาก argument: "@path" = อ่านจากไฟล์, "@-" = อ่านจาก stdin, อื่นๆ = ใช้ค่าตรงๆ
+# กัน quoting นรกเวลาส่ง description/comment ยาวๆ ที่มี backtick, $ หรือ newline
+read_text_arg() {
+    local val="$1"
+    case "$val" in
+        @-)
+            cat
+            ;;
+        @*)
+            local file="${val#@}"
+            if [[ ! -f "$file" ]]; then
+                echo "Error: File not found: $file" >&2
+                return 1
+            fi
+            cat "$file"
+            ;;
+        *)
+            printf '%s' "$val"
+            ;;
+    esac
+}
+
 # =============================================================================
 # Configuration
 # =============================================================================
@@ -180,166 +202,156 @@ get_base_url() {
 # =============================================================================
 
 # Convert markdown text to Atlassian Document Format (ADF) JSON
-# Supports: headings, bullet lists, ordered lists, code blocks, bold, italic, inline code
+#
+# รองรับ:
+#   heading      : "# " .. "###### "   (รับ wiki "h2. " แปลงให้อัตโนมัติ)
+#   code block   : ``` หรือ ```lang     (รับ wiki {code} / {code:sql} / {noformat})
+#   table        : | a | b |  + แถวคั่น |---|---|  (แถวแรก = header)
+#   list         : "- " / "* " / "+ "  และ "1. " / "1) "  (ย่อหน้านำหน้าได้)
+#   blockquote   : "> "
+#   rule         : --- / *** / ___
+#   inline       : `code`  [text](url)  **bold**  *italic*  ~~strike~~
+#
+# ข้อจำกัดที่รู้ตัว: nested list จะถูกยุบเป็น flat, ห้ามใช้ | ในเซลล์ตาราง
 markdown_to_adf() {
     local markdown="$1"
 
-    # Use jq to parse markdown lines into ADF nodes
-    echo "$markdown" | jq -Rs '
-def parse_inline_marks:
-    # Simple inline formatting: convert **bold**, *italic*, `code`
-    # Uses gsub-based approach for reliability
-    . as $text |
-    # If no special chars, return plain text node
-    if ($text | test("[*`]") | not) then
-        [{type: "text", text: $text}]
-    else
-        # Split by inline code first (highest priority)
-        [$text | split("`")] | .[0] as $parts |
-        if ($parts | length) > 2 then
-            # Has inline code - process pairs
-            [range(0; $parts | length)] | map(
-                $parts[.] as $part |
-                if . % 2 == 1 then
-                    # Odd index = inside backticks
-                    {type: "text", text: $part, marks: [{type: "code"}]}
-                elif ($part | test("\\*\\*")) then
-                    # Process bold in non-code segments
-                    [$part | split("**")] | .[0] as $bparts |
-                    [range(0; $bparts | length)] | map(
-                        $bparts[.] as $bp |
-                        if . % 2 == 1 then
-                            {type: "text", text: $bp, marks: [{type: "strong"}]}
-                        elif ($bp | length) > 0 then
-                            {type: "text", text: $bp}
-                        else empty end
-                    )[]
-                elif ($part | length) > 0 then
-                    {type: "text", text: $part}
-                else empty end
-            )
-        elif ($text | test("\\*\\*")) then
-            # Process bold
-            [$text | split("**")] | .[0] as $bparts |
-            [range(0; $bparts | length)] | map(
-                $bparts[.] as $bp |
-                if . % 2 == 1 then
-                    {type: "text", text: $bp, marks: [{type: "strong"}]}
-                elif ($bp | length) > 0 then
-                    {type: "text", text: $bp}
-                else empty end
-            )
-        elif ($text | test("\\*[^*]+\\*")) then
-            # Process italic
-            [$text | split("*")] | .[0] as $iparts |
-            [range(0; $iparts | length)] | map(
-                $iparts[.] as $ip |
-                if . % 2 == 1 then
-                    {type: "text", text: $ip, marks: [{type: "em"}]}
-                elif ($ip | length) > 0 then
-                    {type: "text", text: $ip}
-                else empty end
-            )
-        else
-            [{type: "text", text: $text}]
-        end
-    end | [.[] | select(.text != "")];
+    # ใช้ printf ไม่ใช่ echo — echo ของ sh/dash ตีความ backslash (\b -> backspace)
+    # ทำให้ SQL/regex ที่มี backslash ใน description เพี้ยน
+    printf '%s' "$markdown" | jq -Rs '
+def trim: sub("^[ \t]+"; "") | sub("[ \t]+$"; "");
 
-split("\n") |
+# ---- inline marks: `code`, [text](url), **bold**, ~~strike~~, *italic* ----
+def inline_nodes:
+    . as $t
+    | if ($t | length) == 0 then []
+      else
+        ([ ( $t | match("`([^`]+)`")                    | {o:.offset, l:.length, p:0, kind:"code",   txt:.captures[0].string} ),
+           ( $t | match("\\[([^\\]]+)\\]\\(([^)]+)\\)") | {o:.offset, l:.length, p:1, kind:"link",   txt:.captures[0].string, url:.captures[1].string} ),
+           ( $t | match("\\*\\*([^*]+)\\*\\*")          | {o:.offset, l:.length, p:2, kind:"strong", txt:.captures[0].string} ),
+           ( $t | match("~~([^~]+)~~")                  | {o:.offset, l:.length, p:3, kind:"strike", txt:.captures[0].string} ),
+           ( $t | match("\\*([^*]+)\\*")                | {o:.offset, l:.length, p:4, kind:"em",     txt:.captures[0].string} )
+         ] | sort_by([.o, .p])) as $ms
+        | if ($ms | length) == 0 then [{type:"text", text:$t}]
+          else $ms[0] as $m
+          | (if $m.o > 0 then [{type:"text", text: $t[0:$m.o]}] else [] end)
+            + [ if   $m.kind == "code"   then {type:"text", text:$m.txt, marks:[{type:"code"}]}
+                elif $m.kind == "link"   then {type:"text", text:$m.txt, marks:[{type:"link", attrs:{href:$m.url}}]}
+                elif $m.kind == "strong" then {type:"text", text:$m.txt, marks:[{type:"strong"}]}
+                elif $m.kind == "strike" then {type:"text", text:$m.txt, marks:[{type:"strike"}]}
+                else {type:"text", text:$m.txt, marks:[{type:"em"}]} end ]
+            + ($t[($m.o + $m.l):] | inline_nodes)
+          end
+      end;
 
-# Process lines into blocks
+def join_hardbreak:
+    [ .[] | inline_nodes ]
+    | reduce .[] as $g ([]; if (. | length) == 0 then $g else . + [{type:"hardBreak"}] + $g end);
+
+# ---- table helpers ----
+def split_row: trim | sub("^\\|"; "") | sub("\\|$"; "") | split("|") | map(trim);
+def is_sep_row: (map(test("^:?-{2,}:?$")) | all);
+def cell_para: {type:"paragraph", content: (if (. | length) == 0 then [{type:"text", text:" "}] else inline_nodes end)};
+
+# ---- normalize Jira wiki markup -> markdown (กันพิมพ์ผิด format) ----
+def normalize:
+    sub("\r$"; "")
+    | sub("^h(?<n>[1-6])\\.[ \t]+"; ("#" * (.n | tonumber)) + " ")
+    | sub("^\\{code:(?<l>[A-Za-z0-9_+#-]+)\\}[ \t]*$"; "```" + .l)
+    | sub("^\\{code\\}[ \t]*$"; "```")
+    | sub("^\\{noformat\\}[ \t]*$"; "```");
+
+# ---- state flushers ----
+def flush_list:
+    if .list != null
+    then .blocks += [{type: .list_type, content: .list}] | .list = null | .list_type = null
+    else . end;
+
+def flush_para:
+    if (.para | length) > 0
+    then .blocks += [{type:"paragraph", content: (.para | join_hardbreak)}] | .para = []
+    else . end;
+
+def flush_quote:
+    if (.quote | length) > 0
+    then .blocks += [{type:"blockquote", content: [{type:"paragraph", content: (.quote | join_hardbreak)}]}] | .quote = []
+    else . end;
+
+def flush_table:
+    if (.table | length) > 0
+    then ([ .table[] | select(is_sep_row | not) ]) as $rows
+         | (if ($rows | length) == 0 then .
+            else .blocks += [{
+                    type: "table",
+                    attrs: {isNumberColumnEnabled: false, layout: "default"},
+                    content: ( [ {type:"tableRow", content: [ $rows[0][] | {type:"tableHeader", attrs:{}, content:[cell_para]} ]} ]
+                             + [ $rows[1:][]     | {type:"tableRow", content: [ .[]        | {type:"tableCell",   attrs:{}, content:[cell_para]} ]} ] )
+                 }]
+            end)
+         | .table = []
+    else . end;
+
+def flush_all: flush_list | flush_para | flush_quote | flush_table;
+
+split("\n") | map(normalize) |
+
 reduce .[] as $line (
-    {blocks: [], current_list: null, list_type: null, code_block: false, code_lines: [], code_lang: ""};
+    {blocks: [], list: null, list_type: null, para: [], quote: [], table: [], in_code: false, code_lines: [], code_lang: ""};
 
-    if .code_block then
+    if .in_code then
         if ($line | test("^```")) then
-            # End code block
             .blocks += [{
                 type: "codeBlock",
                 attrs: (if .code_lang != "" then {language: .code_lang} else {} end),
-                content: [{type: "text", text: (.code_lines | join("\n"))}]
-            }] |
-            .code_block = false |
-            .code_lines = [] |
-            .code_lang = ""
+                content: (if (.code_lines | length) == 0 then [] else [{type:"text", text: (.code_lines | join("\n"))}] end)
+            }]
+            | .in_code = false | .code_lines = [] | .code_lang = ""
         else
             .code_lines += [$line]
         end
+
     elif ($line | test("^```")) then
-        # Start code block - flush any pending list
-        (if .current_list != null then
-            .blocks += [{type: .list_type, content: .current_list}] |
-            .current_list = null |
-            .list_type = null
-        else . end) |
-        .code_block = true |
-        .code_lang = ($line | sub("^```"; "") | sub("\\s*$"; ""))
-    elif ($line | test("^#{1,6}\\s")) then
-        # Heading - flush any pending list
-        (if .current_list != null then
-            .blocks += [{type: .list_type, content: .current_list}] |
-            .current_list = null |
-            .list_type = null
-        else . end) |
-        ($line | capture("^(?<hashes>#{1,6})\\s+(?<text>.+)$")) as $m |
-        .blocks += [{
-            type: "heading",
-            attrs: {level: ($m.hashes | length)},
-            content: ($m.text | parse_inline_marks)
-        }]
-    elif ($line | test("^[-*]\\s+")) then
-        # Bullet list item
-        ($line | sub("^[-*]\\s+"; "")) as $text |
-        if .list_type == "bulletList" then
-            .current_list += [{type: "listItem", content: [{type: "paragraph", content: ($text | parse_inline_marks)}]}]
-        else
-            (if .current_list != null then
-                .blocks += [{type: .list_type, content: .current_list}]
-            else . end) |
-            .list_type = "bulletList" |
-            .current_list = [{type: "listItem", content: [{type: "paragraph", content: ($text | parse_inline_marks)}]}]
-        end
-    elif ($line | test("^[0-9]+\\.\\s+")) then
-        # Ordered list item
-        ($line | sub("^[0-9]+\\.\\s+"; "")) as $text |
-        if .list_type == "orderedList" then
-            .current_list += [{type: "listItem", content: [{type: "paragraph", content: ($text | parse_inline_marks)}]}]
-        else
-            (if .current_list != null then
-                .blocks += [{type: .list_type, content: .current_list}]
-            else . end) |
-            .list_type = "orderedList" |
-            .current_list = [{type: "listItem", content: [{type: "paragraph", content: ($text | parse_inline_marks)}]}]
-        end
-    elif ($line | test("^\\s*$")) then
-        # Empty line - flush list
-        (if .current_list != null then
-            .blocks += [{type: .list_type, content: .current_list}] |
-            .current_list = null |
-            .list_type = null
-        else . end)
+        flush_all | .in_code = true | .code_lang = ($line | sub("^```"; "") | trim)
+
+    elif ($line | test("^[ \t]*\\|")) then
+        flush_list | flush_para | flush_quote | .table += [($line | split_row)]
+
+    elif ($line | test("^[ \t]*([-*_])\\1{2,}[ \t]*$")) then
+        flush_all | .blocks += [{type: "rule"}]
+
+    elif ($line | test("^#{1,6}[ \t]")) then
+        flush_all
+        | ($line | capture("^(?<h>#{1,6})[ \t]+(?<t>.+)$")) as $m
+        | .blocks += [{type:"heading", attrs:{level: ($m.h | length)}, content: ($m.t | trim | inline_nodes)}]
+
+    elif ($line | test("^[ \t]*>")) then
+        flush_list | flush_para | flush_table | .quote += [($line | sub("^[ \t]*>[ ]?"; ""))]
+
+    elif ($line | test("^[ \t]*[-*+][ \t]+")) then
+        flush_para | flush_quote | flush_table
+        | ($line | sub("^[ \t]*[-*+][ \t]+"; "")) as $t
+        | (if .list_type == "bulletList" then . else flush_list | .list_type = "bulletList" | .list = [] end)
+        | .list += [{type:"listItem", content: [{type:"paragraph", content: ($t | inline_nodes)}]}]
+
+    elif ($line | test("^[ \t]*[0-9]+[.)][ \t]+")) then
+        flush_para | flush_quote | flush_table
+        | ($line | sub("^[ \t]*[0-9]+[.)][ \t]+"; "")) as $t
+        | (if .list_type == "orderedList" then . else flush_list | .list_type = "orderedList" | .list = [] end)
+        | .list += [{type:"listItem", content: [{type:"paragraph", content: ($t | inline_nodes)}]}]
+
+    elif ($line | test("^[ \t]*$")) then
+        flush_all
+
     else
-        # Regular paragraph - flush list
-        (if .current_list != null then
-            .blocks += [{type: .list_type, content: .current_list}] |
-            .current_list = null |
-            .list_type = null
-        else . end) |
-        .blocks += [{type: "paragraph", content: ($line | parse_inline_marks)}]
+        flush_list | flush_quote | flush_table | .para += [($line | trim)]
     end
-) |
-
-# Flush any remaining list
-(if .current_list != null then
-    .blocks += [{type: .list_type, content: .current_list}]
-else . end) |
-
-# Build final ADF document
-{
+)
+| flush_all
+| {
     type: "doc",
     version: 1,
-    content: (if (.blocks | length) == 0 then [{type: "paragraph", content: [{type: "text", text: ""}]}] else .blocks end)
-}
+    content: (if (.blocks | length) == 0 then [{type:"paragraph", content: []}] else .blocks end)
+  }
 '
 }
 
@@ -403,6 +415,49 @@ ${acceptance:-[Functional requirements]}
 
 ${test_scenarios:-[Test cases สำหรับ QA]}
 EOF
+}
+
+# Generate Bug template markdown
+# ต้นเหตุไม่อยู่ใน template โดยตั้งใจ — เก็บที่ kb inbox note (ใส่ใน ticket เฉพาะ --root-cause-in-ticket)
+generate_bug_template() {
+    cat << 'EOF_TEMPLATE'
+## ปัญหา
+
+[ผู้ใช้เห็นอะไร หน้าไหน agent/แบรนด์ไหน เมื่อไร พร้อม id หรือภาพหน้าจอ]
+
+## ขั้นตอนทำซ้ำ
+
+1. [ขั้นตอนที่ 1]
+2. [ขั้นตอนที่ 2]
+
+## ผลที่ได้
+
+[สิ่งที่เกิดขึ้นจริง]
+
+## ผลที่ควรเป็น
+
+[สิ่งที่ควรเกิดขึ้น]
+
+## ผลกระทบ
+
+[กระทบเงิน/รายงาน/ผู้ใช้กี่ราย กี่แบรนด์ ช่วงเวลาไหน]
+
+## ที่ต้องการ
+
+[ขอบเขตที่ต้องแก้]
+
+## Acceptance Criteria
+
+- [ ] [เมื่อ ... แล้ว ... (QA ตรวจได้)]
+
+## Out of scope
+
+[สิ่งที่ไม่ทำในใบนี้ + link ใบที่เกี่ยวข้อง]
+
+## ทดสอบ
+
+[environment, ข้อมูลทดสอบ, rollback ถ้าแตะเงินหรือข้อมูล]
+EOF_TEMPLATE
 }
 
 # Generate Subtask template markdown
@@ -685,6 +740,9 @@ cmd_create() {
     project="${positional[0]:-$JIRA_PROJECT}"
     summary="${positional[1]:-}"
     description="${positional[2]:-}"
+    if [[ -n "$description" ]]; then
+        description=$(read_text_arg "$description") || return 1
+    fi
     issue_type="${positional[3]:-Task}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
@@ -692,13 +750,13 @@ cmd_create() {
         return 1
     fi
 
+    validate_due_date "$due_date" || return 1
+
     # Validate story points is numeric if provided
     if [[ -n "$story_points" ]] && [[ ! "$story_points" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
         echo "Error: --points must be a numeric value (e.g., 3 or 0.5)" >&2
         return 1
     fi
-
-    validate_due_date "$due_date" || return 1
 
     # Build payload using jq for safe JSON escaping
     local payload
@@ -723,9 +781,9 @@ cmd_create() {
                     issuetype: { name: $issue_type }
                 }
             }
-            | if $due_date != "" then .fields.duedate = $due_date else . end
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
-            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end')
+            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $due_date != "" then .fields.duedate = $due_date else . end')
     else
         payload=$(jq -n \
             --arg project "$project" \
@@ -742,9 +800,9 @@ cmd_create() {
                     issuetype: { name: $issue_type }
                 }
             }
-            | if $due_date != "" then .fields.duedate = $due_date else . end
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
-            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end')
+            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $due_date != "" then .fields.duedate = $due_date else . end')
     fi
 
     local result=$(jira_api POST "/issue" "$payload")
@@ -814,6 +872,9 @@ cmd_create_subtask() {
     parent_key="${positional[0]:-}"
     summary="${positional[1]:-}"
     description="${positional[2]:-}"
+    if [[ -n "$description" ]]; then
+        description=$(read_text_arg "$description") || return 1
+    fi
 
     if [[ -z "$parent_key" ]] || [[ -z "$summary" ]]; then
         echo "Usage: jira-client.sh create-subtask <parent-key> <summary> [description] [--due YYYY-MM-DD] [--assign me|accountId] [--label|--labels L1,L2] [--points N]" >&2
@@ -1012,7 +1073,7 @@ cmd_list() {
     jql="$jql ORDER BY updated DESC"
 
     local encoded_jql=$(echo "$jql" | jq -sRr @uri)
-    local result=$(jira_api GET "/search?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype,priority,assignee")
+    local result=$(jira_api GET "/search/jql?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype,priority,assignee")
 
     echo "$result" | jq -r '.issues[] | "\(.key)\t\(.fields.status.name)\t\(.fields.summary)"' | column -t -s $'\t'
 }
@@ -1037,7 +1098,7 @@ cmd_search() {
     jql="$jql ORDER BY updated DESC"
 
     local encoded_jql=$(echo "$jql" | jq -sRr @uri)
-    local result=$(jira_api GET "/search?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype")
+    local result=$(jira_api GET "/search/jql?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype")
 
     echo "$result" | jq -r '.issues[] | "\(.key)\t\(.fields.status.name)\t\(.fields.summary)"' | column -t -s $'\t'
 }
@@ -1105,6 +1166,8 @@ cmd_comment() {
 
     validate_issue_key "$issue_key" || return 1
 
+    comment=$(read_text_arg "$comment") || return 1
+
     # Convert markdown comment to ADF format
     local adf_body
     adf_body=$(markdown_to_adf "$comment")
@@ -1123,6 +1186,38 @@ cmd_comment() {
 }
 
 # Assign issue
+# Replace an issue description (markdown -> ADF)
+cmd_set_description() {
+    validate_config || return 1
+
+    local issue_key="$1"
+    local text="$2"
+
+    if [[ -z "$issue_key" ]] || [[ -z "$text" ]]; then
+        echo "Usage: jira-client.sh set-description <issue_key> <markdown|@file|@->" >&2
+        return 1
+    fi
+
+    validate_issue_key "$issue_key" || return 1
+
+    local content
+    content=$(read_text_arg "$text") || return 1
+
+    local adf payload result
+    adf=$(markdown_to_adf "$content")
+    payload=$(jq -n --argjson d "$adf" '{fields: {description: $d}}')
+    result=$(jira_api PUT "/issue/$issue_key" "$payload")
+
+    if [[ -z "$result" ]]; then
+        echo "Description updated: $issue_key"
+        echo "URL: https://${JIRA_DOMAIN}/browse/${issue_key}"
+    else
+        echo "Failed to update description:" >&2
+        echo "$result" | jq -r '.errors // .errorMessages[]?' 2>/dev/null || echo "$result" >&2
+        return 1
+    fi
+}
+
 cmd_assign() {
     validate_config || return 1
 
@@ -1225,29 +1320,35 @@ cmd_link() {
     validate_issue_key "$to_key" || return 1
 
     # Map friendly names to Jira link type names
+    #
+    # ทิศทางของ API: Jira แสดงผลเป็น "inwardIssue <outward description> outwardIssue"
+    # เช่น payload {inward: A, outward: B, type: Blocks} จะแสดงว่า "A blocks B"
+    # (verify กับ instance จริง 2026-08-10 — เดิม map กลับหัวจนได้ link ตรงข้ามเจตนา)
     local jira_link_type
     local inward_key outward_key
     case "$link_type" in
         blocks)
+            # from_key blocks to_key
             jira_link_type="Blocks"
-            outward_key="$from_key"
-            inward_key="$to_key"
+            inward_key="$from_key"
+            outward_key="$to_key"
             ;;
         blocked-by)
+            # from_key is blocked by to_key  =>  to_key blocks from_key
             jira_link_type="Blocks"
-            outward_key="$to_key"
-            inward_key="$from_key"
+            inward_key="$to_key"
+            outward_key="$from_key"
             ;;
         relates|relates-to)
             jira_link_type="Relates"
-            outward_key="$from_key"
-            inward_key="$to_key"
+            inward_key="$from_key"
+            outward_key="$to_key"
             ;;
         *)
             # Assume it's a direct Jira link type name
             jira_link_type="$link_type"
-            outward_key="$from_key"
-            inward_key="$to_key"
+            inward_key="$from_key"
+            outward_key="$to_key"
             ;;
     esac
 
@@ -1349,6 +1450,175 @@ cmd_create_story() {
         echo "$result" | jq -r '.errors // .errorMessages[]?' 2>/dev/null || echo "$result" >&2
         return 1
     fi
+}
+
+# Create Bug with template + kb 00-inbox note
+# ต้นเหตุ (--root-cause) ไปที่ kb note เสมอ · ใส่ใน ticket เฉพาะเมื่อระบุ --root-cause-in-ticket
+cmd_create_bug() {
+    validate_config || return 1
+
+    local labels="" assign_to="" story_points="" root_cause="" root_cause_in_ticket=false
+    local kb_system="" kb_dir="${KB_DIR:-}" no_kb=false
+
+    local positional=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --label|--labels)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: $1 requires comma-separated labels" >&2; return 1; }
+                labels="$2"; shift 2 ;;
+            --assign)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --assign requires a value (accountId or 'me')" >&2; return 1; }
+                assign_to="$2"; shift 2 ;;
+            --points)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
+                story_points="$2"; shift 2 ;;
+            --root-cause)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --root-cause requires text or @file" >&2; return 1; }
+                root_cause=$(read_text_arg "$2") || return 1; shift 2 ;;
+            --root-cause-in-ticket)
+                root_cause_in_ticket=true; shift ;;
+            --system)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --system requires a value" >&2; return 1; }
+                kb_system="$2"; shift 2 ;;
+            --kb-dir)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --kb-dir requires a path" >&2; return 1; }
+                kb_dir="$2"; shift 2 ;;
+            --no-kb)
+                no_kb=true; shift ;;
+            *)
+                positional+=("$1"); shift ;;
+        esac
+    done
+
+    local project="${positional[0]:-$JIRA_PROJECT}"
+    local summary="${positional[1]:-}"
+    local description="${positional[2]:-}"
+
+    if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
+        echo "Usage: jira-client.sh create-bug <project> <summary> [description|@file] [--labels L1,L2] [--assign me|accountId] [--points N] [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]" >&2
+        return 1
+    fi
+    if [[ "$root_cause_in_ticket" == true && -z "$root_cause" ]]; then
+        echo "Error: --root-cause-in-ticket requires --root-cause" >&2
+        return 1
+    fi
+
+    if [[ -n "$description" ]]; then
+        description=$(read_text_arg "$description") || return 1
+    else
+        description=$(generate_bug_template)
+    fi
+
+    local ticket_body="$description"
+    if [[ "$root_cause_in_ticket" == true ]]; then
+        ticket_body="${ticket_body}"$'\n\n'"## ต้นเหตุ"$'\n\n'"${root_cause}"
+    fi
+
+    # ส่งผ่านไฟล์ชั่วคราว กัน description ที่ขึ้นต้นด้วย @ ถูกตีความเป็น path
+    local body_file
+    body_file=$(mktemp) || return 1
+    printf '%s\n' "$ticket_body" > "$body_file"
+
+    local create_args=("$project" "$summary" "@$body_file" "Bug")
+    [[ -n "$labels" ]] && create_args+=(--labels "$labels")
+    [[ -n "$assign_to" ]] && create_args+=(--assign "$assign_to")
+    [[ -n "$story_points" ]] && create_args+=(--points "$story_points")
+
+    # script รันด้วย set -e — จับ exit code เองให้ลบไฟล์ชั่วคราวได้แม้ create ล้มเหลว
+    local key rc=0
+    key=$(cmd_create "${create_args[@]}") || rc=$?
+    rm -f "$body_file"
+    [[ $rc -ne 0 || -z "$key" ]] && return 1
+
+    if [[ "$no_kb" != true ]]; then
+        write_bug_kb_note "$key" "$summary" "$description" "$root_cause" "$labels" "$kb_system" "$kb_dir" \
+            || echo "Warning: ticket created but kb note failed for $key" >&2
+    fi
+
+    echo "$key"
+}
+
+# เขียน kb/00-inbox/YYYY-MM-DD <KEY> <system> - <title>.md ตาม VAULT-CONVENTIONS
+write_bug_kb_note() {
+    local key="$1" summary="$2" description="$3" root_cause="$4" labels="$5" system="$6" kb_dir="$7"
+
+    if [[ -z "$kb_dir" ]]; then
+        kb_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/kb"
+    fi
+    if [[ ! -d "$kb_dir/00-inbox" ]]; then
+        echo "Error: kb inbox not found: $kb_dir/00-inbox (ใช้ --kb-dir / KB_DIR หรือ --no-kb ถ้า project ไม่มี kb)" >&2
+        return 1
+    fi
+
+    # ชื่อเรื่อง = summary ที่ตัด [repo] prefix ออก · system = --system หรือ repo จาก prefix (ตัด kol- ออก)
+    local title="$summary" prefix=""
+    if [[ "$summary" =~ ^\[([^]]+)\][[:space:]]*(.*)$ ]]; then
+        prefix="${BASH_REMATCH[1]}"
+        title="${BASH_REMATCH[2]}"
+    fi
+    if [[ -z "$system" ]]; then
+        system="${prefix#kol-}"
+    fi
+
+    # อักขระที่ใช้เป็นชื่อไฟล์/ใน Obsidian wikilink ไม่ได้ → '-' (กัน path traversal ผ่าน / ด้วย)
+    system=$(printf '%s' "$system" | tr '/\\[]#^|:?*"<>' '-' | sed 's/\.\.*/./g')
+    title=$(printf '%s' "$title" | tr '/\\[]#^|:?*"<>' '-')
+    [[ -z "$system" ]] && system="general"
+    [[ -z "${title// /}" ]] && title="untitled"
+
+    local today
+    today=$(TZ='Asia/Bangkok' date '+%Y-%m-%d')
+    local note="$kb_dir/00-inbox/${today} ${key} ${system} - ${title}.md"
+    if [[ -e "$note" ]]; then
+        echo "Error: kb note already exists: $note" >&2
+        return 1
+    fi
+
+    local tags="inbox, bug"
+    if [[ -n "$labels" ]]; then
+        local label
+        IFS=',' read -ra label_arr <<< "$labels"
+        for label in "${label_arr[@]}"; do
+            label="${label// /}"
+            [[ -n "$label" && "$label" != "bug" ]] && tags="$tags, $label"
+        done
+    fi
+
+    local cause_section
+    if [[ -n "$root_cause" ]]; then
+        cause_section="$root_cause"
+    else
+        cause_section="ยังไม่ทราบ — เติมเมื่อพบ (ระบุว่าส่วนไหนยืนยันแล้ว ส่วนไหนสันนิษฐาน)"
+    fi
+
+    # heading ของ ticket ลดลง 1 ระดับ ให้อยู่ใต้ "## รายละเอียดตอนเปิด ticket"
+    local nested_description
+    nested_description=$(printf '%s\n' "$description" | sed -E 's/^(#{1,5}) /#\1 /')
+
+    cat > "$note" << EOF_NOTE || return 1
+---
+tags: [${tags}]
+type: idea
+jira: ${key}
+date: ${today}
+status: backlog
+---
+
+# ${key} — ${title}
+
+> ticket: [${key}](https://${JIRA_DOMAIN}/browse/${key}) (Bug) — เปิด ${today}
+> ticket ไม่ใส่ต้นเหตุโดยค่าเริ่มต้น ต้นเหตุจดไว้ที่ note นี้
+
+## ต้นเหตุ
+
+${cause_section}
+
+## รายละเอียดตอนเปิด ticket
+
+${nested_description}
+EOF_NOTE
+
+    echo "KB note: $note" >&2
 }
 
 # Create Epic with template
@@ -1473,6 +1743,8 @@ cmd_create_subtask_templated() {
 
     validate_due_date "$due_date" || return 1
 
+    validate_issue_key "$parent_key" || return 1
+
     # Generate template description
     local description
     description=$(generate_subtask_template "" "$blocked_by" "$blocks")
@@ -1528,7 +1800,7 @@ cmd_my_issues() {
     jql="$jql ORDER BY updated DESC"
 
     local encoded_jql=$(echo "$jql" | jq -sRr @uri)
-    local result=$(jira_api GET "/search?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype,project")
+    local result=$(jira_api GET "/search/jql?jql=$encoded_jql&maxResults=$max_results&fields=key,summary,status,issuetype,project")
 
     echo "$result" | jq -r '.issues[] | "\(.key)\t\(.fields.status.name)\t\(.fields.summary)"' | column -t -s $'\t'
 }
@@ -1595,7 +1867,7 @@ cmd_status() {
 # =============================================================================
 
 show_help() {
-    cat << EOF
+    cat << 'EOF'
 Jira API Client for Claude KM Skill
 
 Usage: jira-client.sh <command> [arguments]
@@ -1614,6 +1886,9 @@ Issue Commands:
                         Create Story with standard template
   create-epic <project> <summary> [--labels L1,L2] [--due YYYY-MM-DD]
                         Create Epic with standard template
+  create-bug <project> <summary> [description|@file] [--labels L1,L2] [--assign me|accountId] [--points N]
+             [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]
+                        Create Bug with template + kb 00-inbox note (root cause → kb only by default)
   create-subtask <parent-key> <summary> [description] [--due YYYY-MM-DD] [--assign me|accountId] [--label|--labels L1,L2] [--points N]
                         Create subtask under parent issue
   create-subtask-templated <parent-key> <summary> [options]
@@ -1642,18 +1917,36 @@ Link & Label Commands:
                         Create issue link (blocks, blocked-by, relates)
 
 Other Commands:
-  comment <issue_key> <comment>
+  comment <issue_key> <comment|@file|@->
                         Add comment to issue
+  set-description <issue_key> <markdown|@file|@->
+                        Replace an issue description
   assign <issue_key> [account_id|me|-1]
                         Assign issue (me=self, -1=unassign)
   users [project]       List assignable users with accountId
   projects              List available projects
+
+Text input (description / comment):
+  ส่งเป็น "@path/to/file.md" เพื่ออ่านจากไฟล์ หรือ "@-" เพื่ออ่านจาก stdin
+  แนะนำให้ใช้ @file เสมอเมื่อข้อความยาว/มี backtick/$ — กันปัญหา quoting
+
+Markdown ที่รองรับ (แปลงเป็น ADF ให้อัตโนมัติ):
+  # heading (ถึง ######) . ```code``` หรือ ```sql . ตาราง | a | b | พร้อมแถวคั่น |---|
+  - bullet / 1. ordered . > blockquote . --- rule
+  `inline code` . [text](url) . **bold** . *italic* . ~~strike~~
+  wiki markup (h2. / {code} / {code:sql} / {noformat}) จะถูกแปลงให้อัตโนมัติ
+  ข้อจำกัด: nested list จะถูกยุบเป็น flat, ห้ามใช้อักขระ | ภายในเซลล์ตาราง
 
 Issue Templates:
   Story/Epic template sections:
     - Overview, Requirements, System Flow
     - Subtask Dependencies, Acceptance Criteria
     - Definition of Done (DoD), Test Scenarios
+
+  Bug template sections:
+    - ปัญหา, ขั้นตอนทำซ้ำ, ผลที่ได้, ผลที่ควรเป็น, ผลกระทบ
+    - ที่ต้องการ, Acceptance Criteria, Out of scope, ทดสอบ
+    - ต้นเหตุ: kb/00-inbox note เสมอ · ticket เฉพาะ --root-cause-in-ticket
 
   Subtask template sections:
     - Scope, Dependencies (Blocked by / Blocks)
@@ -1663,7 +1956,7 @@ Issue Templates:
 Examples:
   jira-client.sh init
   jira-client.sh init --domain myco.atlassian.net --email me@co.com --token XXXX --project PROJ
-  jira-client.sh init --domain myco.atlassian.net --email me@co.com --project PROJ --token-stdin <<< "\$TOKEN"
+  jira-client.sh init --domain myco.atlassian.net --email me@co.com --project PROJ --token-stdin <<< "$TOKEN"
   JIRA_API_TOKEN=XXX jira-client.sh init --domain myco.atlassian.net --email me@co.com --project PROJ
   jira-client.sh init --domain myco.atlassian.net --email me@co.com --token X --project P --location env
   jira-client.sh create PROJ "Fix login bug" "Users can't login" Bug
@@ -1696,7 +1989,7 @@ Auto-assign Configuration:
 
 Token Methods (most secure first):
   1. Interactive mode: prompted securely (hidden input)
-  2. --token-stdin: pipe from secret manager (e.g., echo "\$TOKEN" | jira-client.sh init --token-stdin ...)
+  2. --token-stdin: pipe from secret manager (e.g., echo "$TOKEN" | jira-client.sh init --token-stdin ...)
   3. JIRA_API_TOKEN env var: set before running init (not logged in history)
   4. --token flag: visible in process list and shell history (least secure)
 EOF
@@ -1725,6 +2018,7 @@ main() {
         create-epic)     cmd_create_epic "$@" ;;
         create-subtask)  cmd_create_subtask "$@" ;;
         create-subtask-templated) cmd_create_subtask_templated "$@" ;;
+        create-bug)      cmd_create_bug "$@" ;;
         create-subtasks) cmd_create_subtasks "$@" ;;
         get)         cmd_get "$@" ;;
         list)        cmd_list "$@" ;;
@@ -1733,6 +2027,7 @@ main() {
         transitions) cmd_transitions "$@" ;;
         transition)  cmd_transition "$@" ;;
         comment)     cmd_comment "$@" ;;
+        set-description) cmd_set_description "$@" ;;
         assign)      cmd_assign "$@" ;;
         add-labels)  cmd_add_labels "$@" ;;
         link)        cmd_link "$@" ;;
