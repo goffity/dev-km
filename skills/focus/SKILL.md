@@ -158,6 +158,8 @@ export TZ='Asia/Bangkok'
 
 gh issue create \
   --title "[type]: [descriptive title]" \
+  --label "[label]" \
+  --assignee @me \
   --body "$(cat <<EOF
 ## Overview
 
@@ -194,6 +196,36 @@ EOF
 ```
 
 เก็บ issue number ที่ได้ (เช่น `#123`) ไว้ใช้ใน Step 6
+
+**Label ตาม type (ต้องใส่ทุกครั้ง — ห้ามสร้าง issue เปล่า ๆ):**
+
+| Type | `--label` | Issue Type (org) |
+|------|-----------|------------------|
+| feat | `enhancement` | Feature |
+| fix | `bug` | Bug |
+| refactor / test / chore | `enhancement` | Task |
+| docs | `documentation` | Task |
+
+ถ้า repo ไม่มี label นั้น: `gh label list` แล้วเลือกที่ใกล้เคียง หรือสร้างด้วย `gh label create`
+
+### Step 5.3: Set Issue Type (GitHub org issue types)
+
+`gh issue create/edit` ยังไม่มี flag สำหรับ issue type → ต้องใช้ GraphQL:
+
+```bash
+# หา id ของ type ใน org (ทำครั้งเดียวต่อ org แล้วจำไว้ได้)
+gh api graphql -f query='{ organization(login:"[org]"){ issueTypes(first:20){ nodes{ id name } } } }' \
+  -q '.data.organization.issueTypes.nodes[] | "\(.name) \(.id)"'
+
+ISSUE_ID=$(gh issue view "$ISSUE_NUMBER" --json id -q .id)
+gh api graphql \
+  -f query='mutation($id:ID!,$t:ID!){ updateIssue(input:{id:$id, issueTypeId:$t}){ issue{ number issueType{ name } } } }' \
+  -f id="$ISSUE_ID" -f t="[ISSUE_TYPE_ID]"
+```
+
+mushpay org: Task `IT_kwDOEupo0M4CJ2xa` · Bug `IT_kwDOEupo0M4CJ2xb` · Feature `IT_kwDOEupo0M4CJ2xc`
+
+ถ้า repo มี GitHub Project ให้เพิ่มด้วย: `gh project item-add [number] --owner [org] --url [issue-url]`
 
 ### Step 5.5: Auto-assign Issue (GitHub)
 
@@ -253,6 +285,24 @@ fi
 - แทนที่ space ด้วย `-`
 - ตัดคำที่ไม่จำเป็นออก (a, an, the)
 - จำกัดความยาวไม่เกิน 30 ตัวอักษร
+
+### Step 6.5: Update Issue with Branch (Required)
+
+หลังสร้าง branch แล้ว **กลับไปอัปเดต issue เสมอ** — ทั้ง issue ที่เพิ่งสร้าง (Step 5) และ issue ที่มีอยู่แล้ว (`/focus #NN`):
+
+```bash
+export TZ='Asia/Bangkok'
+gh issue comment "$ISSUE_NUMBER" --body-file - <<SESSION
+## Session Info
+
+- **Started:** $(date '+%Y-%m-%d %H:%M')
+- **Branch:** \`[type]/[issue-number]-[short-slug]\` (base \`[develop|main]\`)
+- **Status:** In Progress
+SESSION
+```
+
+สำหรับ `/focus #NN` บน issue ที่มีอยู่ ให้เช็ค label / type / assignee ด้วย (Step 5.3, 5.5) — issue ที่คนอื่นหรือ session ก่อนสร้างมักขาด
+เมื่อเปิด PR แล้ว (`/td`) ให้ comment อีกครั้งเป็น `PR: #NN` / `Status: In Review`
 
 ---
 
