@@ -207,6 +207,30 @@ EOF
 
 Comment issue: "Pull Request Created" พร้อม PR URL (see [issue-comments.md](issue-comments.md))
 
+### Step 6: Enable Auto-Merge (feature → develop เท่านั้น)
+
+ตั้ง auto-merge ให้ PR ที่เพิ่งสร้าง **เฉพาะเมื่อ base = `develop`** — PR จะ merge เองเมื่อผ่าน review/check ตาม branch protection
+
+กติกา (ห้ามข้าม):
+- **base = `main` → ข้าม** (release PR develop→main ห้าม squash เพราะทำ release-please พัง และบาง repo เช่น kol-game merge main = deploy prod)
+- **repo ปิด "Allow auto-merge" → ข้ามและแจ้ง user** — ห้ามไปเปิด repo setting เอง
+- ถ้า `gh pr merge --auto` error → แจ้ง user พร้อม error ห้าม merge ตรงๆ แทน
+
+```bash
+PR_URL=$(gh pr view --json url -q .url)
+REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+
+if [ "$BASE_BRANCH" != "develop" ]; then
+  echo "ℹ️ base=$BASE_BRANCH — ไม่ตั้ง auto-merge (ตั้งเฉพาะ PR เข้า develop)"
+elif [ "$(gh api repos/$REPO -q .allow_auto_merge)" != "true" ]; then
+  echo "⚠️ $REPO ปิด Allow auto-merge — ไม่ได้ตั้ง auto-merge (ต้องให้ admin เปิดใน Settings ถ้าต้องการ)"
+else
+  gh pr merge "$PR_URL" --auto --squash && echo "✅ ตั้ง auto-merge (squash) แล้ว: $PR_URL"
+fi
+```
+
+> ⚠️ auto-merge รอแค่เงื่อนไขของ branch protection — ถ้า `develop` ของ repo นั้นไม่ได้บังคับ review/status check PR จะ merge ทันที ให้แจ้ง user ในสรุปว่าตั้ง auto-merge แล้ว
+
 For post-PR-creation steps (auto-polling, confirmation, flow diagram), see [pr-post-create.md](pr-post-create.md).
 
 ## Related Commands
