@@ -16,7 +16,7 @@ user-invocable: true
 ## Usage
 
 ```
-/pr-audit 351                       # รีวิว PR #351 ใน repo ปัจจุบัน (ถามโหมดตอนเริ่ม)
+/pr-audit 351                       # รีวิว PR #351 ใน repo ปัจจุบัน (default: --mode=review --lang=th)
 /pr-audit https://github.com/o/r/pull/351
 /pr-audit 642 --repo owner/name     # รีวิวข้าม repo
 /pr-audit 351 --mode=comment --lang=th   # โพสต์ลง PR เป็นภาษาไทย
@@ -27,7 +27,7 @@ user-invocable: true
 
 | Option | ค่า | Default | ความหมาย |
 |--------|-----|---------|----------|
-| `--mode` | `review` \| `comment` | ถามตอนเริ่ม | `review` = ดู/รายงานใน chat อย่างเดียว, `comment` = โพสต์ inline + summary ลง PR |
+| `--mode` | `review` \| `comment` | `review` | `review` = ดู/รายงานใน chat อย่างเดียว, `comment` = โพสต์ inline + summary ลง PR |
 | `--lang` | `th` \| `en` | `th` | ภาษาของ comment ที่โพสต์ (เทียบ `references/language-guide.md`) |
 | `--repo` | `owner/name` | repo ปัจจุบัน | รีวิว PR ข้าม repo |
 
@@ -35,7 +35,7 @@ user-invocable: true
 
 ### Language Setting
 
-> Default `--lang=th`. ถ้าไม่ระบุ ตามภาษาใน CLAUDE.md ของ project / `DEVKM_LANG` (ดู `references/bash-helpers.md` → Language Detection) แล้ว fallback เป็น `th`.
+> Default `--lang=th` เสมอ (ไม่ต้อง detect จาก CLAUDE.md / `DEVKM_LANG`) — เปลี่ยนได้เฉพาะเมื่อระบุ `--lang=en`
 > แปล output ที่ผู้ใช้เห็น/comment ที่โพสต์ตาม `references/language-guide.md`.
 > **คงเป็น English เสมอ:** code, commit hash, file path, line number, technical terms
 
@@ -51,7 +51,7 @@ REPO_FLAG=""   # เช่น "--repo owner/name"
 gh pr view $PR $REPO_FLAG --json number,title,url,headRefName,baseRefName,headRepository,headRepositoryOwner,state,author,additions,deletions,changedFiles,mergeable
 ```
 
-ถ้า `--mode` ไม่ระบุ → **ถาม user** ก่อนว่าจะ `review` (ดูอย่างเดียว) หรือ `comment` (โพสต์ลง PR)
+ถ้า `--mode` ไม่ระบุ → ใช้ `review` (ดู/รายงานใน chat อย่างเดียว ไม่โพสต์) **ไม่ต้องถาม user** — จะโพสต์ลง PR ต้องระบุ `--mode=comment` เท่านั้น
 
 ### Step 1: Fetch Diff & File List (กรอง noise)
 
