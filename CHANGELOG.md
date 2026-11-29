@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New commands: `create-bug` (Bug template + `kb/00-inbox` note; `--no-kb` when the project has no kb) and
     `set-description`.
   - Search uses `/rest/api/3/search/jql` — the old `/search?jql` endpoint was removed by Atlassian (`list`, `search`,
-    `my` were broken).
+    `my-issues` were broken).
   - `link` direction fixed; the markdown → ADF converter handles tables, nested marks, wiki `h2.` / `{code}`.
   - Help heredoc is quoted so backticks in it are no longer executed.
   - Kept from dev-km: `--due YYYY-MM-DD` on `create` and date validation (`validate_due_date`) for `create-subtask`,
