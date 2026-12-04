@@ -178,32 +178,61 @@ else
   BASE_BRANCH=$(git remote show origin | grep 'HEAD branch' | cut -d: -f2 | xargs)
 fi
 
+# PR body: if the repo has a PR template, the body MUST follow it (see below).
+# Write the body to a file and pass --body-file (never --body with user text).
+BODY_FILE=$(mktemp)
+# ... write $BODY_FILE ...
+
 gh pr create \
   --base "$BASE_BRANCH" \
   --title "$TYPE: $TASK" \
-  --body "$(cat <<EOF
+  --body-file "$BODY_FILE"
+rm -f "$BODY_FILE"
+```
+
+#### PR body: follow the repo's template
+
+Some repos enforce the description with a required check (`pr-description / check`, from the
+`ruaysud/.github` reusable workflow): missing or empty sections make the PR red. `--body`/`--body-file`
+skip GitHub's template, so the skill must fill it itself.
+
+1. Look for a template, first match wins:
+   `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `pull_request_template.md`, `docs/pull_request_template.md`
+2. **Template found:** keep every `## ` heading exactly as written (same text, same order) and write real content
+   under each one, from the diff, the ticket and the test/review results of Steps 1–3. Drop the `<!-- -->` hints.
+   Tick checklist items only when they are true. For kol templates that means:
+   - `## Ticket`: the ticket from Step 0 (e.g. `RUAYS-1234`); if there is none, `NO-TICKET: <reason>`
+   - `## สรุป`: what changed and why (reason for any new or upgraded dependency)
+   - `## ผลกระทบ / ความเสี่ยง`: affected pages/services/APIs, breaking changes, deploy order, money/auth/schema/contract
+   - `## วิธีทดสอบ`: tests run (with results) and steps QA can repeat on dev
+   - `## Rollback`: concrete steps (revert + redeploy, flag off, migration down)
+   Every required section needs at least ~10 characters of real text; "-", "N/A" or a bare "ไม่มี" fails the check.
+3. **No template:** use this default:
+
+```markdown
 ## Summary
 
-$TASK
+<what and why>
 
 ## Changes Made
 
-$(git diff main...HEAD --name-only | sed 's/^/- /')
+<files / areas changed>
 
 ## Testing
 
 | Test | Status |
 |------|--------|
-| Unit Tests (\`make test\`) | Passed |
-| Build (\`make build\`) | Passed |
+| Unit Tests | Passed |
+| Build | Passed |
 | Code Review | Passed |
 
 ## Related Issues
 
-Fixes #$ISSUE
-EOF
-)"
+<ticket reference>
 ```
+
+4. After creating, check the PR's checks: if `pr-description / check` failed, fix with
+   `gh pr edit <n> --body-file <file>` (the check re-runs on edit, no push needed).
 
 Comment issue: "Pull Request Created" พร้อม PR URL (see [issue-comments.md](issue-comments.md))
 
