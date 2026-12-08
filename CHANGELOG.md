@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`jira-client.sh create-bug` commits and pushes the kb note it writes** — only that file (`git commit -- <note>`),
+  so notes no longer pile up untracked in `kb/00-inbox`. `KB_NOTE_COMMIT=0` skips the commit, `KB_NOTE_PUSH=0` skips
+  the push; a failed commit or push only warns.
 - **`scripts/jira-client.sh` synced with the kol-architecture copy** (#31) — the two copies had diverged since Feb 2026.
   - New commands: `create-bug` (Bug template + `kb/00-inbox` note; `--no-kb` when the project has no kb) and
     `set-description`.

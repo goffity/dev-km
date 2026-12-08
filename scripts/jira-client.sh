@@ -1619,6 +1619,33 @@ ${nested_description}
 EOF_NOTE
 
     echo "KB note: $note" >&2
+    commit_kb_note "$kb_dir" "$note" "$key"
+}
+
+# commit (+push) เฉพาะ note ที่เพิ่งสร้าง กัน note ค้างแบบ untracked ใน kb
+# ปิดได้ด้วย KB_NOTE_COMMIT=0 (ไม่ commit) หรือ KB_NOTE_PUSH=0 (commit แต่ไม่ push)
+# ล้มเหลวแค่เตือน ไม่ทำให้คำสั่งสร้าง ticket fail
+commit_kb_note() {
+    local kb_dir="$1" note="$2" key="$3"
+    [[ "${KB_NOTE_COMMIT:-1}" == "0" ]] && return 0
+    if ! git -C "$kb_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        return 0
+    fi
+    local rel="00-inbox/$(basename "$note")"
+    # pathspec commit: commit เฉพาะไฟล์นี้ แม้มีไฟล์อื่น staged ค้างอยู่
+    if ! git -C "$kb_dir" add -- "$rel" \
+        || ! git -C "$kb_dir" commit -q -m "docs: ${key} - inbox note" -- "$rel"; then
+        echo "Warning: kb note not committed — commit it yourself: $note" >&2
+        return 0
+    fi
+    echo "KB note committed: $(git -C "$kb_dir" rev-parse --short HEAD)" >&2
+    [[ "${KB_NOTE_PUSH:-1}" == "0" ]] && return 0
+    if git -C "$kb_dir" push -q >/dev/null 2>&1; then
+        echo "KB note pushed" >&2
+    else
+        echo "Warning: kb note committed locally but push failed (pull --rebase แล้ว push เอง)" >&2
+    fi
+    return 0
 }
 
 # Create Epic with template
@@ -1947,6 +1974,7 @@ Issue Templates:
     - ปัญหา, ขั้นตอนทำซ้ำ, ผลที่ได้, ผลที่ควรเป็น, ผลกระทบ
     - ที่ต้องการ, Acceptance Criteria, Out of scope, ทดสอบ
     - ต้นเหตุ: kb/00-inbox note เสมอ · ticket เฉพาะ --root-cause-in-ticket
+    - kb note ถูก commit + push เฉพาะไฟล์นั้นอัตโนมัติ (KB_NOTE_COMMIT=0 / KB_NOTE_PUSH=0 เพื่อปิด)
 
   Subtask template sections:
     - Scope, Dependencies (Blocked by / Blocks)

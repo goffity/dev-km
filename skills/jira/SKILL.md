@@ -208,7 +208,8 @@ Type: [type]
 - section `## ต้นเหตุ` = ค่าจาก `--root-cause` หรือ "ยังไม่ทราบ — เติมเมื่อพบ" ถ้าไม่ระบุ, ตามด้วย `## รายละเอียดตอนเปิด ticket` (สำเนา description)
 - **ต้นเหตุอยู่ที่ kb note ไม่ใช่ ticket** (ค่าเริ่มต้น) — ใส่ใน ticket เฉพาะ `--root-cause-in-ticket` เมื่อ user ขอ
 - ticket สร้างแล้วแต่ note fail → ได้ warning (ticket ไม่ถูกลบ) ต้องเขียน note เองตาม format เดิม
-- note อยู่ใน kol-brain repo (`kb/` symlink) → commit/push ที่ kol-brain
+- note ถูก **commit + push อัตโนมัติเฉพาะไฟล์นั้น** (`git commit -- <note>` ไม่กวาดไฟล์อื่นที่ staged ค้างไปด้วย) ถ้า kb เป็น git repo — กัน note ค้างแบบ untracked
+  - `KB_NOTE_COMMIT=0` = ไม่ commit · `KB_NOTE_PUSH=0` = commit แต่ไม่ push · commit/push fail = แค่ warning (ticket ยังสร้างสำเร็จ)
 
 **Conventions:**
 - Summary: งาน single-repo ขึ้นต้น `[repo-name]` + ชื่อเรื่องภาษาไทยขึ้นต้นด้วยคำกริยา เช่น `[kol-wallet] แก้ยอดฝากซ้ำเมื่อ callback มาซ้ำ`
