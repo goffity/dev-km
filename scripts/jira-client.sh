@@ -48,6 +48,34 @@ validate_due_date() {
     fi
 }
 
+# ตั๋วใหม่ทุกใบต้องมี label, story point และ priority — ผู้สร้าง (คนหรือ Claude) ต้องประเมินเองก่อนสร้าง
+# Epic ไม่บังคับ story point (ค่ามาจากผลรวมของงานลูก)
+# usage: validate_ticket_meta <labels> <points> <priority> <issue_type>
+validate_ticket_meta() {
+    local labels="$1" points="$2" priority="$3" issue_type="$4"
+    local missing=()
+    [[ -z "${labels//[[:space:],]/}" ]] && missing+=("--labels")
+    [[ -z "$points" && "$issue_type" != "Epic" ]] && missing+=("--points")
+    [[ -z "$priority" ]] && missing+=("--priority")
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        echo "Error: ตั๋วใหม่ต้องระบุ ${missing[*]}" >&2
+        echo "  --labels    ชื่อ repo/service + หมวดงาน ตัวเล็กทั้งหมด เช่น kol-wallet,deposit" >&2
+        echo "  --points    story point ที่ประเมินแล้ว: 1, 2, 3, 5, 8" >&2
+        echo "  --priority  Highest | High | Medium | Low | Lowest" >&2
+        return 1
+    fi
+    if [[ -n "$points" ]] && [[ ! "$points" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        echo "Error: --points must be a numeric value (e.g., 3 or 0.5)" >&2
+        return 1
+    fi
+    case "$priority" in
+        Highest|High|Medium|Low|Lowest) ;;
+        *)
+            echo "Error: --priority must be one of Highest, High, Medium, Low, Lowest (got: $priority)" >&2
+            return 1 ;;
+    esac
+}
+
 # Validate transition ID (numeric)
 validate_transition_id() {
     local id="$1"
@@ -712,7 +740,7 @@ cmd_projects() {
 cmd_create() {
     validate_config || return 1
 
-    local project="" summary="" description="" issue_type="Task" assign_to="" labels="" story_points="" due_date=""
+    local project="" summary="" description="" issue_type="Task" assign_to="" labels="" story_points="" priority="" due_date=""
 
     # Parse positional and flag arguments
     local positional=()
@@ -729,6 +757,9 @@ cmd_create() {
             --points)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
                 story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             --due)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --due requires a date (YYYY-MM-DD)" >&2; return 1; }
                 due_date="$2"; shift 2 ;;
@@ -746,17 +777,13 @@ cmd_create() {
     issue_type="${positional[3]:-Task}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create <project> <summary> [description] [issue_type] [--assign me|accountId] [--label|--labels L1,L2] [--points N] [--due YYYY-MM-DD]" >&2
+        echo "Usage: jira-client.sh create <project> <summary> [description] [issue_type] --labels L1,L2 --points N --priority P [--assign me|accountId] [--due YYYY-MM-DD]" >&2
         return 1
     fi
 
     validate_due_date "$due_date" || return 1
 
-    # Validate story points is numeric if provided
-    if [[ -n "$story_points" ]] && [[ ! "$story_points" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        echo "Error: --points must be a numeric value (e.g., 3 or 0.5)" >&2
-        return 1
-    fi
+    validate_ticket_meta "$labels" "$story_points" "$priority" "$issue_type" || return 1
 
     # Build payload using jq for safe JSON escaping
     local payload
@@ -772,6 +799,7 @@ cmd_create() {
             --arg labels "$labels" \
             --arg points "$story_points" \
             --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+            --arg priority "$priority" \
             --arg due_date "$due_date" \
             '{
                 fields: {
@@ -783,6 +811,7 @@ cmd_create() {
             }
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
             | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $priority != "" then .fields.priority = { name: $priority } else . end
             | if $due_date != "" then .fields.duedate = $due_date else . end')
     else
         payload=$(jq -n \
@@ -792,6 +821,7 @@ cmd_create() {
             --arg labels "$labels" \
             --arg points "$story_points" \
             --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+            --arg priority "$priority" \
             --arg due_date "$due_date" \
             '{
                 fields: {
@@ -802,6 +832,7 @@ cmd_create() {
             }
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
             | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $priority != "" then .fields.priority = { name: $priority } else . end
             | if $due_date != "" then .fields.duedate = $due_date else . end')
     fi
 
@@ -844,7 +875,7 @@ cmd_create() {
 cmd_create_subtask() {
     validate_config || return 1
 
-    local parent_key="" summary="" description="" due_date="" assign_to="" labels="" story_points=""
+    local parent_key="" summary="" description="" due_date="" assign_to="" labels="" story_points="" priority=""
 
     # Parse arguments
     local positional=()
@@ -864,6 +895,9 @@ cmd_create_subtask() {
             --points)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
                 story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             *)
                 positional+=("$1"); shift ;;
         esac
@@ -877,17 +911,13 @@ cmd_create_subtask() {
     fi
 
     if [[ -z "$parent_key" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create-subtask <parent-key> <summary> [description] [--due YYYY-MM-DD] [--assign me|accountId] [--label|--labels L1,L2] [--points N]" >&2
+        echo "Usage: jira-client.sh create-subtask <parent-key> <summary> [description] --labels L1,L2 --points N --priority P [--due YYYY-MM-DD] [--assign me|accountId]" >&2
         return 1
     fi
 
     validate_issue_key "$parent_key" || return 1
 
-    # Validate story points is numeric if provided
-    if [[ -n "$story_points" ]] && [[ ! "$story_points" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        echo "Error: --points must be a numeric value (e.g., 3 or 0.5)" >&2
-        return 1
-    fi
+    validate_ticket_meta "$labels" "$story_points" "$priority" "Subtask" || return 1
 
     validate_due_date "$due_date" || return 1
 
@@ -910,6 +940,7 @@ cmd_create_subtask() {
             --arg labels "$labels" \
             --arg points "$story_points" \
             --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+            --arg priority "$priority" \
             '{
                 fields: {
                     project: { key: $project },
@@ -921,7 +952,8 @@ cmd_create_subtask() {
             }
             | if $due_date != "" then .fields.duedate = $due_date else . end
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
-            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end')
+            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $priority != "" then .fields.priority = { name: $priority } else . end')
     else
         payload=$(jq -n \
             --arg project "$project" \
@@ -931,6 +963,7 @@ cmd_create_subtask() {
             --arg labels "$labels" \
             --arg points "$story_points" \
             --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+            --arg priority "$priority" \
             '{
                 fields: {
                     project: { key: $project },
@@ -941,7 +974,8 @@ cmd_create_subtask() {
             }
             | if $due_date != "" then .fields.duedate = $due_date else . end
             | if $labels != "" then .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) else . end
-            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end')
+            | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+            | if $priority != "" then .fields.priority = { name: $priority } else . end')
     fi
 
     local result=$(jira_api POST "/issue" "$payload")
@@ -987,7 +1021,7 @@ cmd_create_subtasks() {
         echo "Usage: jira-client.sh create-subtasks <parent-key> <file.json>" >&2
         echo "" >&2
         echo "File format (JSON array):" >&2
-        echo '  [{"summary": "Task 1", "description": "Details", "due": "2026-02-10"}]' >&2
+        echo '  [{"summary": "Task 1", "description": "Details", "labels": "kol-wallet,deposit", "points": 3, "priority": "High", "due": "2026-02-10"}]' >&2
         return 1
     fi
 
@@ -1005,8 +1039,11 @@ cmd_create_subtasks() {
     echo "Creating $total subtasks under $parent_key..." >&2
 
     jq -c '.[]' "$file" | while read -r item; do
-        local summary due_date description assign
+        local summary due_date description assign item_labels item_points item_priority
         summary=$(echo "$item" | jq -r '.summary')
+        item_labels=$(echo "$item" | jq -r 'if (.labels | type) == "array" then .labels | join(",") else .labels // "" end')
+        item_points=$(echo "$item" | jq -r '.points // ""')
+        item_priority=$(echo "$item" | jq -r '.priority // ""')
         description=$(echo "$item" | jq -r '.description // ""')
         due_date=$(echo "$item" | jq -r '.due // ""')
         assign=$(echo "$item" | jq -r '.assign // ""')
@@ -1015,6 +1052,9 @@ cmd_create_subtasks() {
         [[ -n "$description" ]] && args+=("$description")
         [[ -n "$due_date" ]] && args+=("--due" "$due_date")
         [[ -n "$assign" ]] && args+=("--assign" "$assign")
+        [[ -n "$item_labels" ]] && args+=("--labels" "$item_labels")
+        [[ -n "$item_points" ]] && args+=("--points" "$item_points")
+        [[ -n "$item_priority" ]] && args+=("--priority" "$item_priority")
 
         cmd_create_subtask "${args[@]}"
         count=$((count + 1))
@@ -1379,15 +1419,21 @@ cmd_link() {
 cmd_create_story() {
     validate_config || return 1
 
-    local project="" summary="" labels_str="" due_date=""
+    local project="" summary="" labels_str="" due_date="" story_points="" priority=""
 
     # Parse arguments
     local positional=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --labels)
+            --label|--labels)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --labels requires a value" >&2; return 1; }
                 labels_str="$2"; shift 2 ;;
+            --points)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
+                story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             --due)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --due requires a date (YYYY-MM-DD)" >&2; return 1; }
                 due_date="$2"; shift 2 ;;
@@ -1400,10 +1446,11 @@ cmd_create_story() {
     summary="${positional[1]:-}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create-story <project> <summary> [--labels label1,label2] [--due YYYY-MM-DD]" >&2
+        echo "Usage: jira-client.sh create-story <project> <summary> --labels L1,L2 --points N --priority P [--due YYYY-MM-DD]" >&2
         return 1
     fi
 
+    validate_ticket_meta "$labels_str" "$story_points" "$priority" "Story" || return 1
     validate_due_date "$due_date" || return 1
 
     # Generate template description
@@ -1420,6 +1467,10 @@ cmd_create_story() {
         --arg summary "$summary" \
         --argjson description "$adf_description" \
         --arg due_date "$due_date" \
+        --arg points "$story_points" \
+        --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+        --arg priority "$priority" \
+        --arg labels "$labels_str" \
         '{
             fields: {
                 project: { key: $project },
@@ -1427,7 +1478,11 @@ cmd_create_story() {
                 description: $description,
                 issuetype: { name: "Story" }
             }
-        } | if $due_date != "" then .fields.duedate = $due_date else . end')
+        }
+        | if $due_date != "" then .fields.duedate = $due_date else . end
+        | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+        | .fields.priority = { name: $priority }
+        | .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))')
 
     local result
     result=$(jira_api POST "/issue" "$payload")
@@ -1437,12 +1492,6 @@ cmd_create_story() {
         key=$(echo "$result" | jq -r '.key')
         echo "Created Story: $key" >&2
         echo "URL: https://${JIRA_DOMAIN}/browse/$key" >&2
-
-        # Add labels if specified
-        if [[ -n "$labels_str" ]]; then
-            IFS=',' read -ra labels_arr <<< "$labels_str"
-            cmd_add_labels "$key" "${labels_arr[@]}"
-        fi
 
         echo "$key"
     else
@@ -1457,7 +1506,7 @@ cmd_create_story() {
 cmd_create_bug() {
     validate_config || return 1
 
-    local labels="" assign_to="" story_points="" root_cause="" root_cause_in_ticket=false
+    local labels="" assign_to="" story_points="" priority="" root_cause="" root_cause_in_ticket=false
     local kb_system="" kb_dir="${KB_DIR:-}" no_kb=false
 
     local positional=()
@@ -1472,6 +1521,9 @@ cmd_create_bug() {
             --points)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
                 story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             --root-cause)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --root-cause requires text or @file" >&2; return 1; }
                 root_cause=$(read_text_arg "$2") || return 1; shift 2 ;;
@@ -1495,13 +1547,14 @@ cmd_create_bug() {
     local description="${positional[2]:-}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create-bug <project> <summary> [description|@file] [--labels L1,L2] [--assign me|accountId] [--points N] [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]" >&2
+        echo "Usage: jira-client.sh create-bug <project> <summary> [description|@file] --labels L1,L2 --points N --priority P [--assign me|accountId] [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]" >&2
         return 1
     fi
     if [[ "$root_cause_in_ticket" == true && -z "$root_cause" ]]; then
         echo "Error: --root-cause-in-ticket requires --root-cause" >&2
         return 1
     fi
+    validate_ticket_meta "$labels" "$story_points" "$priority" "Bug" || return 1
 
     if [[ -n "$description" ]]; then
         description=$(read_text_arg "$description") || return 1
@@ -1523,6 +1576,7 @@ cmd_create_bug() {
     [[ -n "$labels" ]] && create_args+=(--labels "$labels")
     [[ -n "$assign_to" ]] && create_args+=(--assign "$assign_to")
     [[ -n "$story_points" ]] && create_args+=(--points "$story_points")
+    [[ -n "$priority" ]] && create_args+=(--priority "$priority")
 
     # script รันด้วย set -e — จับ exit code เองให้ลบไฟล์ชั่วคราวได้แม้ create ล้มเหลว
     local key rc=0
@@ -1652,15 +1706,21 @@ commit_kb_note() {
 cmd_create_epic() {
     validate_config || return 1
 
-    local project="" summary="" labels_str="" due_date=""
+    local project="" summary="" labels_str="" due_date="" story_points="" priority=""
 
     # Parse arguments
     local positional=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --labels)
+            --label|--labels)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --labels requires a value" >&2; return 1; }
                 labels_str="$2"; shift 2 ;;
+            --points)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
+                story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             --due)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --due requires a date (YYYY-MM-DD)" >&2; return 1; }
                 due_date="$2"; shift 2 ;;
@@ -1673,10 +1733,11 @@ cmd_create_epic() {
     summary="${positional[1]:-}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create-epic <project> <summary> [--labels label1,label2] [--due YYYY-MM-DD]" >&2
+        echo "Usage: jira-client.sh create-epic <project> <summary> --labels L1,L2 [--points N] --priority P [--due YYYY-MM-DD]" >&2
         return 1
     fi
 
+    validate_ticket_meta "$labels_str" "$story_points" "$priority" "Epic" || return 1
     validate_due_date "$due_date" || return 1
 
     # Generate template description
@@ -1693,6 +1754,10 @@ cmd_create_epic() {
         --arg summary "$summary" \
         --argjson description "$adf_description" \
         --arg due_date "$due_date" \
+        --arg points "$story_points" \
+        --arg sp_field "$JIRA_STORY_POINTS_FIELD" \
+        --arg priority "$priority" \
+        --arg labels "$labels_str" \
         '{
             fields: {
                 project: { key: $project },
@@ -1700,7 +1765,11 @@ cmd_create_epic() {
                 description: $description,
                 issuetype: { name: "Epic" }
             }
-        } | if $due_date != "" then .fields.duedate = $due_date else . end')
+        }
+        | if $due_date != "" then .fields.duedate = $due_date else . end
+        | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
+        | .fields.priority = { name: $priority }
+        | .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))')
 
     local result
     result=$(jira_api POST "/issue" "$payload")
@@ -1710,12 +1779,6 @@ cmd_create_epic() {
         key=$(echo "$result" | jq -r '.key')
         echo "Created Epic: $key" >&2
         echo "URL: https://${JIRA_DOMAIN}/browse/$key" >&2
-
-        # Add labels if specified
-        if [[ -n "$labels_str" ]]; then
-            IFS=',' read -ra labels_arr <<< "$labels_str"
-            cmd_add_labels "$key" "${labels_arr[@]}"
-        fi
 
         echo "$key"
     else
@@ -1729,15 +1792,21 @@ cmd_create_epic() {
 cmd_create_subtask_templated() {
     validate_config || return 1
 
-    local parent_key="" summary="" labels_str="" due_date="" blocked_by="" blocks=""
+    local parent_key="" summary="" labels_str="" due_date="" blocked_by="" blocks="" story_points="" priority=""
 
     # Parse arguments
     local positional=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --labels)
+            --label|--labels)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --labels requires a value" >&2; return 1; }
                 labels_str="$2"; shift 2 ;;
+            --points)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --points requires a numeric value" >&2; return 1; }
+                story_points="$2"; shift 2 ;;
+            --priority)
+                [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --priority requires a value (Highest|High|Medium|Low|Lowest)" >&2; return 1; }
+                priority="$2"; shift 2 ;;
             --due)
                 [[ -z "${2:-}" || "$2" == --* ]] && { echo "Error: --due requires a date (YYYY-MM-DD)" >&2; return 1; }
                 due_date="$2"; shift 2 ;;
@@ -1759,7 +1828,9 @@ cmd_create_subtask_templated() {
         echo "Usage: jira-client.sh create-subtask-templated <parent-key> <summary> [options]" >&2
         echo "" >&2
         echo "Options:" >&2
-        echo "  --labels label1,label2    Add labels" >&2
+        echo "  --labels L1,L2            Labels (required)" >&2
+        echo "  --points N                Story points (required: 1,2,3,5,8)" >&2
+        echo "  --priority P              Highest|High|Medium|Low|Lowest (required)" >&2
         echo "  --due YYYY-MM-DD          Set due date" >&2
         echo "  --blocked-by KEY1,KEY2    Create 'blocked by' links" >&2
         echo "  --blocks KEY1,KEY2        Create 'blocks' links" >&2
@@ -1767,17 +1838,15 @@ cmd_create_subtask_templated() {
     fi
 
     validate_issue_key "$parent_key" || return 1
-
+    validate_ticket_meta "$labels_str" "$story_points" "$priority" "Subtask" || return 1
     validate_due_date "$due_date" || return 1
-
-    validate_issue_key "$parent_key" || return 1
 
     # Generate template description
     local description
     description=$(generate_subtask_template "" "$blocked_by" "$blocks")
 
     # Create subtask using array for proper argument handling
-    local create_args=("$parent_key" "$summary" "$description")
+    local create_args=("$parent_key" "$summary" "$description" --labels "$labels_str" --points "$story_points" --priority "$priority")
     if [[ -n "$due_date" ]]; then
         create_args+=(--due "$due_date")
     fi
@@ -1787,12 +1856,6 @@ cmd_create_subtask_templated() {
 
     if [[ -z "$key" ]]; then
         return 1
-    fi
-
-    # Add labels if specified
-    if [[ -n "$labels_str" ]]; then
-        IFS=',' read -ra labels_arr <<< "$labels_str"
-        cmd_add_labels "$key" "${labels_arr[@]}"
     fi
 
     # Create dependency links
@@ -1907,22 +1970,25 @@ Configuration Commands:
   status                Show configuration status
 
 Issue Commands:
-  create <project> <summary> [description] [type] [--assign me|accountId] [--label|--labels L1,L2] [--points N] [--due YYYY-MM-DD]
+  Every create command requires --labels, --points (1,2,3,5,8; optional for Epic) and
+  --priority (Highest|High|Medium|Low|Lowest). Estimate them before creating the ticket.
+
+  create <project> <summary> [description] [type] --labels L1,L2 --points N --priority P [--assign me|accountId] [--due YYYY-MM-DD]
                         Create new issue (auto-assigns via prefix mapping)
-  create-story <project> <summary> [--labels L1,L2] [--due YYYY-MM-DD]
+  create-story <project> <summary> --labels L1,L2 --points N --priority P [--due YYYY-MM-DD]
                         Create Story with standard template
-  create-epic <project> <summary> [--labels L1,L2] [--due YYYY-MM-DD]
+  create-epic <project> <summary> --labels L1,L2 --priority P [--points N] [--due YYYY-MM-DD]
                         Create Epic with standard template
-  create-bug <project> <summary> [description|@file] [--labels L1,L2] [--assign me|accountId] [--points N]
+  create-bug <project> <summary> [description|@file] --labels L1,L2 --points N --priority P [--assign me|accountId]
              [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]
                         Create Bug with template + kb 00-inbox note (root cause → kb only by default)
-  create-subtask <parent-key> <summary> [description] [--due YYYY-MM-DD] [--assign me|accountId] [--label|--labels L1,L2] [--points N]
+  create-subtask <parent-key> <summary> [description] --labels L1,L2 --points N --priority P [--due YYYY-MM-DD] [--assign me|accountId]
                         Create subtask under parent issue
   create-subtask-templated <parent-key> <summary> [options]
                         Create subtask with template and dependency links
-                        Options: --labels, --due, --blocked-by, --blocks
+                        Options: --labels, --points, --priority (required), --due, --blocked-by, --blocks
   create-subtasks <parent-key> <file.json>
-                        Batch create subtasks from JSON file
+                        Batch create subtasks from JSON file (each item needs labels, points, priority)
   get <issue_key>       Get issue details
   list [project] [status] [max]
                         List issues in project
@@ -1987,12 +2053,12 @@ Examples:
   jira-client.sh init --domain myco.atlassian.net --email me@co.com --project PROJ --token-stdin <<< "$TOKEN"
   JIRA_API_TOKEN=XXX jira-client.sh init --domain myco.atlassian.net --email me@co.com --project PROJ
   jira-client.sh init --domain myco.atlassian.net --email me@co.com --token X --project P --location env
-  jira-client.sh create PROJ "Fix login bug" "Users can't login" Bug
-  jira-client.sh create PROJ "[api] Add endpoint" "Details" Task --assign me
-  jira-client.sh create-story PROJ "New feature" --labels Backend,Player --due 2026-02-14
-  jira-client.sh create-epic PROJ "Big initiative" --labels Backend
-  jira-client.sh create-subtask PROJ-123 "[api] Implement handler" "## Details" --due 2026-02-10
-  jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels Backend --blocked-by PROJ-120
+  jira-client.sh create-bug PROJ "[kol-wallet] Fix duplicate deposit" @/tmp/bug.md --labels kol-wallet,deposit,bug --points 3 --priority High
+  jira-client.sh create PROJ "[kol-api] Add endpoint" "Details" Task --labels kol-backend,report --points 2 --priority Medium --assign me
+  jira-client.sh create-story PROJ "New feature" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
+  jira-client.sh create-epic PROJ "Big initiative" --labels kol-backend --priority High
+  jira-client.sh create-subtask PROJ-123 "[kol-api] Implement handler" "## Details" --labels kol-backend --points 2 --priority Medium --due 2026-02-10
+  jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocked-by PROJ-120
   jira-client.sh create-subtasks PROJ-123 subtasks.json
   jira-client.sh add-labels PROJ-123 Backend Player
   jira-client.sh link blocks PROJ-124 PROJ-125

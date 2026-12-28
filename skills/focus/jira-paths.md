@@ -24,13 +24,18 @@ case "$JIRA_TYPE" in
 esac
 
 # Create issue
-RESULT=$(./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[JIRA_TYPE]")
+# labels / story point / priority บังคับ — Claude ประเมินเองตาม skill jira ("ข้อมูลบังคับของตั๋วใหม่")
+# Bug ใช้ create-bug แทน (template + kb note) ตาม skill jira
+RESULT=$(./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[JIRA_TYPE]" \
+  --labels "[labels]" --points [N] --priority [Priority])
 ISSUE_KEY=$(echo "$RESULT" | grep -E '^[A-Z]+-[0-9]+$' | head -1)
 
 echo "Created: $ISSUE_KEY"
 ```
 
 เก็บ `ISSUE_KEY` (เช่น `PROJ-123`) ไว้ใช้ใน Step 6
+
+แจ้ง user ว่าใช้ labels, story point และ priority อะไร พร้อมเหตุผลสั้นๆ
 
 **ไปที่ Step 6: Create Feature Branch** (in main SKILL.md)
 

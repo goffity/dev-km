@@ -123,6 +123,19 @@ PROJ-125   Done         Update docs
 }
 ```
 
+### ข้อมูลบังคับของตั๋วใหม่ (ทุกคำสั่ง create)
+
+ตั๋วใหม่ทุกใบต้องมี **label, story point และ priority** — Claude ประเมินเองจากเนื้องาน แล้วแสดงค่าที่ใช้พร้อมเหตุผลสั้นๆ ในสรุปหลังสร้าง (ไม่ต้องถาม user ยกเว้นข้อมูลไม่พอจะประเมิน)
+`jira-client.sh` ปฏิเสธคำสั่ง create ที่ไม่มี `--labels`, `--points`, `--priority` (Epic ไม่บังคับ `--points`) ใช้ได้กับ `create`, `create-bug`, `create-story`, `create-epic`, `create-subtask`, `create-subtask-templated` และ `create-subtasks` (ใส่ `labels`, `points`, `priority` ในแต่ละ item ของ JSON)
+
+| ช่อง | ค่า | วิธีประเมิน |
+|---|---|---|
+| `--labels` | ตัวเล็กทั้งหมด comma-separated | ชื่อ repo ที่แก้จริง (`kol-wallet`, `kol-backoffice`) + หมวดงาน (`deposit`, `withdraw`, `slip`, `report`, `bug`, `security`, `performance`, `tech-debt`) + label กลุ่มถ้ามีตั๋วเกี่ยวข้องกันหลายใบ · ห้ามใช้ `Backend` / `Frontend` · เช็ค label ที่มีอยู่ก่อนตั้งใหม่ |
+| `--points` | 1, 2, 3, 5, 8 | 1 = แก้จุดเดียว ไม่เกินครึ่งวัน · 2 = ประมาณ 1 วัน · 3 = 2–3 วัน หรือมีหลายไฟล์/ต้องเขียน test เพิ่ม · 5 = ประมาณ 1 สัปดาห์ หรือแตะ 2 repo / migration · 8 = ใหญ่และไม่แน่นอน ควรแตกเป็นตั๋วย่อย |
+| `--priority` | Highest, High, Medium, Low, Lowest | Highest = prod เสีย, เงินผิด หรือช่องโหว่ security ที่ต้องแก้ทันที · High = ผู้ใช้หรือรายงานได้รับผลกระทบแต่มีทางเลี่ยง หรือมี deadline ใกล้ · Medium = งาน feature/แก้ไขปกติ · Low = ปรับปรุง, tech-debt, observability · Lowest = nice-to-have |
+
+> ถ้า script ใน repo ที่ใช้อยู่ยังไม่รู้จัก `--priority` (copy เก่า) ให้ใช้ `~/.claude/skills/dev-km/scripts/jira-client.sh` แทน อย่าสร้างตั๋วที่ขาดข้อมูลแล้วค่อยเติมทีหลัง
+
 ### Command: create
 
 สร้าง Jira issue ใหม่ (interactive)
@@ -138,8 +151,9 @@ PROJ-125   Done         Update docs
 2. Issue Type (Task, Bug, Story, Epic)
 3. Summary (หัวข้อ)
 4. Description (รายละเอียด)
-5. Priority (Highest, High, Medium, Low, Lowest)
 ```
+
+Labels, story point และ priority ไม่ต้องถาม — Claude ประเมินเองตาม [ข้อมูลบังคับของตั๋วใหม่](#ข้อมูลบังคับของตั๋วใหม่-ทุกคำสั่ง-create)
 
 > **Issue Type = Bug → ห้ามใช้ `create ... Bug`** ให้ไปที่ [Command: create-bug](#command-create-bug) แทน
 > (template ของ Bug + Acceptance Criteria + kb note ถูกบังคับที่นั่น)
@@ -147,7 +161,8 @@ PROJ-125   Done         Update docs
 **Step 2: สร้าง issue**
 
 ```bash
-./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[TYPE]"
+./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[TYPE]" \
+  --labels "[labels]" --points [N] --priority [Priority]
 ```
 
 **Step 3: แสดงผล**
@@ -159,6 +174,9 @@ Key: PROJ-123
 URL: https://company.atlassian.net/browse/PROJ-123
 Summary: [summary]
 Type: [type]
+Labels: [labels]
+Story point: [N] — [เหตุผลสั้นๆ]
+Priority: [priority] — [เหตุผลสั้นๆ]
 
 ใช้ /focus แล้วเลือก "Jira (existing)" เพื่อเริ่มทำงาน
 ```
@@ -173,16 +191,17 @@ Type: [type]
 
 ```bash
 ./scripts/jira-client.sh create-bug <project> <summary> [description|@file] \
-  [--labels L1,L2] [--assign me|accountId] [--points N] \
+  --labels L1,L2 --points N --priority P [--assign me|accountId] \
   [--root-cause text|@file] [--root-cause-in-ticket] \
   [--system name] [--kb-dir path] [--no-kb]
 ```
 
 **Options:**
 - `description|@file` - ไม่ใส่ = เติม Bug template เปล่าให้ (`@file` = อ่านจากไฟล์ markdown)
-- `--labels L1,L2` - labels (comma-separated)
+- `--labels L1,L2` - labels (comma-separated) **บังคับ**
+- `--points N` - story point (1, 2, 3, 5, 8) **บังคับ**
+- `--priority P` - Highest, High, Medium, Low, Lowest **บังคับ**
 - `--assign me|accountId` - assign
-- `--points N` - story points
 - `--root-cause text|@file` - ต้นเหตุ → เขียนลง kb note เท่านั้น
 - `--root-cause-in-ticket` - ใส่ต้นเหตุเป็น section `## ต้นเหตุ` ท้าย ticket ด้วย (ต้องมี `--root-cause`) — **ใช้เฉพาะเมื่อ user ขอชัดเจน**
 - `--system name` - ชื่อ system ในชื่อไฟล์ kb note (default = repo จาก prefix `[repo]` ของ summary ตัด `kol-` ออก, ไม่มี prefix = `general`)
@@ -221,12 +240,12 @@ Type: [type]
 ```bash
 # เขียน description ตาม template ลงไฟล์ก่อน แล้วส่งเป็น @file
 ./scripts/jira-client.sh create-bug RUAYS "[kol-wallet] แก้ยอดฝากเข้าซ้ำเมื่อ gateway ส่ง callback ซ้ำ" @/tmp/bug-desc.md \
-  --labels kol-wallet,bug,deposit-callback \
+  --labels kol-wallet,bug,deposit-callback --points 3 --priority Highest \
   --root-cause "ยังไม่ทราบ"
 
 # Bug ข้าม repo: parent + child แล้ว link
-./scripts/jira-client.sh create-bug RUAYS "แก้ยอดฝากเข้าซ้ำเมื่อ gateway ส่ง callback ซ้ำ" @/tmp/parent.md --labels bug,deposit-callback
-./scripts/jira-client.sh create-bug RUAYS "[kol-wallet] กัน callback ฝากซ้ำด้วย idempotency key" @/tmp/wallet.md --labels kol-wallet,bug,deposit-callback
+./scripts/jira-client.sh create-bug RUAYS "แก้ยอดฝากเข้าซ้ำเมื่อ gateway ส่ง callback ซ้ำ" @/tmp/parent.md --labels bug,deposit-callback --points 1 --priority Highest
+./scripts/jira-client.sh create-bug RUAYS "[kol-wallet] กัน callback ฝากซ้ำด้วย idempotency key" @/tmp/wallet.md --labels kol-wallet,bug,deposit-callback --points 3 --priority Highest
 ./scripts/jira-client.sh link blocks RUAYS-<child> RUAYS-<parent>
 ```
 
@@ -235,7 +254,7 @@ Type: [type]
 สร้าง Story พร้อม standard template
 
 ```bash
-./scripts/jira-client.sh create-story PROJ "Feature summary" --labels Backend,Player --due 2026-02-14
+./scripts/jira-client.sh create-story PROJ "Feature summary" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
 ```
 
 **Template Sections:**
@@ -248,7 +267,9 @@ Type: [type]
 - Test Scenarios - test cases สำหรับ QA
 
 **Options:**
-- `--labels L1,L2` - เพิ่ม labels (comma-separated)
+- `--labels L1,L2` - labels (comma-separated) **บังคับ**
+- `--points N` - story point **บังคับ**
+- `--priority P` - priority **บังคับ**
 - `--due YYYY-MM-DD` - กำหนด due date
 
 ### Command: create-epic
@@ -256,8 +277,10 @@ Type: [type]
 สร้าง Epic พร้อม standard template (same as Story)
 
 ```bash
-./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels Backend --due 2026-02-28
+./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --priority High --due 2026-02-28
 ```
+
+Epic บังคับ `--labels` และ `--priority` · `--points` ใส่ได้แต่ไม่บังคับ
 
 ### Command: create-subtask-templated
 
@@ -265,7 +288,7 @@ Type: [type]
 
 ```bash
 ./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" \
-  --labels Backend,Player \
+  --labels kol-player,player --points 3 --priority Medium \
   --due 2026-02-10 \
   --blocked-by PROJ-120 \
   --blocks PROJ-125,PROJ-128
@@ -278,7 +301,9 @@ Type: [type]
 - Acceptance Criteria - checklist
 
 **Options:**
-- `--labels L1,L2` - เพิ่ม labels
+- `--labels L1,L2` - labels **บังคับ**
+- `--points N` - story point **บังคับ**
+- `--priority P` - priority **บังคับ**
 - `--due YYYY-MM-DD` - กำหนด due date
 - `--blocked-by KEY1,KEY2` - สร้าง "blocked by" links
 - `--blocks KEY1,KEY2` - สร้าง "blocks" links
@@ -462,15 +487,15 @@ JIRA_PROJECT="PROJ"  # default project
 /jira create
 
 # Create Bug (template + kb/00-inbox note)
-./scripts/jira-client.sh create-bug PROJ "[kol-wallet] แก้ยอดฝากซ้ำ" @/tmp/bug-desc.md --labels kol-wallet,bug
+./scripts/jira-client.sh create-bug PROJ "[kol-wallet] แก้ยอดฝากซ้ำ" @/tmp/bug-desc.md --labels kol-wallet,bug --points 3 --priority High
 
 # Create Story/Epic with templates
-./scripts/jira-client.sh create-story PROJ "Feature summary" --labels Backend,Player --due 2026-02-14
-./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels Backend
+./scripts/jira-client.sh create-story PROJ "Feature summary" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
+./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend --priority High
 
 # Create subtasks with dependencies
-./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels Backend --blocks PROJ-125,PROJ-128
-./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 2: Win Processing" --labels Backend --blocked-by PROJ-124 --blocks PROJ-126
+./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocks PROJ-125,PROJ-128
+./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 2: Win Processing" --labels kol-backend --points 5 --priority High --blocked-by PROJ-124 --blocks PROJ-126
 
 # Add labels and links
 ./scripts/jira-client.sh add-labels PROJ-123 Backend Player game
