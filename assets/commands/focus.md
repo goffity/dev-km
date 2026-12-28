@@ -213,7 +213,9 @@ case "$JIRA_TYPE" in
 esac
 
 # Create issue
-RESULT=$(./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[JIRA_TYPE]")
+# labels / story point / priority บังคับ — Claude ประเมินเองตาม /jira แล้วแจ้ง user พร้อมเหตุผล
+RESULT=$(./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[JIRA_TYPE]" \
+  --labels "[labels]" --points [N] --priority [Priority])
 ISSUE_KEY=$(echo "$RESULT" | grep -E '^[A-Z]+-[0-9]+$' | head -1)
 
 echo "Created: $ISSUE_KEY"

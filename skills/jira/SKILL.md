@@ -126,7 +126,7 @@ PROJ-125   Done         Update docs
 ### ข้อมูลบังคับของตั๋วใหม่ (ทุกคำสั่ง create)
 
 ตั๋วใหม่ทุกใบต้องมี **label, story point และ priority** — Claude ประเมินเองจากเนื้องาน แล้วแสดงค่าที่ใช้พร้อมเหตุผลสั้นๆ ในสรุปหลังสร้าง (ไม่ต้องถาม user ยกเว้นข้อมูลไม่พอจะประเมิน)
-`jira-client.sh` ปฏิเสธคำสั่ง create ที่ไม่มี `--labels`, `--points`, `--priority` (Epic ไม่บังคับ `--points`) ใช้ได้กับ `create`, `create-bug`, `create-story`, `create-epic`, `create-subtask`, `create-subtask-templated` และ `create-subtasks` (ใส่ `labels`, `points`, `priority` ในแต่ละ item ของ JSON)
+`jira-client.sh` ปฏิเสธคำสั่ง create ที่ไม่มี `--labels`, `--points`, `--priority` (Epic ไม่บังคับ `--points`) · `--points` รับเฉพาะ 1, 2, 3, 5, 8 · `create-subtasks` ตรวจทุก item ก่อน ถ้ามี item ไหนขาดจะไม่สร้างเลยสักใบ ใช้ได้กับ `create`, `create-bug`, `create-story`, `create-epic`, `create-subtask`, `create-subtask-templated` และ `create-subtasks` (ใส่ `labels`, `points`, `priority` ในแต่ละ item ของ JSON)
 
 | ช่อง | ค่า | วิธีประเมิน |
 |---|---|---|

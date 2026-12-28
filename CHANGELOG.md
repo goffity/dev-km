@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `create-subtasks`) now refuse to run without `--labels`, `--points` and `--priority`. Epics only need labels and a
   priority. `--priority` takes `Highest|High|Medium|Low|Lowest` and is new on every create command; `create-story`,
   `create-epic` and `create-subtask-templated` also gained `--points`. `create-subtasks` reads `labels`, `points` and
-  `priority` from each JSON item. Story and Epic labels are now set in the create request instead of a second call.
+  `priority` from each JSON item and checks every item before creating any. `--points` accepts only 1, 2, 3, 5, 8. Story and Epic labels are now set in the create request instead of a second call.
   The `jira` and `focus` skills tell Claude to estimate the three values itself and report them with a short reason.
 
 ### Added

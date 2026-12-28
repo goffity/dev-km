@@ -53,9 +53,11 @@ validate_due_date() {
 # usage: validate_ticket_meta <labels> <points> <priority> <issue_type>
 validate_ticket_meta() {
     local labels="$1" points="$2" priority="$3" issue_type="$4"
+    local type_lc
+    type_lc=$(printf '%s' "$issue_type" | tr '[:upper:]' '[:lower:]')
     local missing=()
     [[ -z "${labels//[[:space:],]/}" ]] && missing+=("--labels")
-    [[ -z "$points" && "$issue_type" != "Epic" ]] && missing+=("--points")
+    [[ -z "$points" && "$type_lc" != "epic" ]] && missing+=("--points")
     [[ -z "$priority" ]] && missing+=("--priority")
     if [[ ${#missing[@]} -gt 0 ]]; then
         echo "Error: ตั๋วใหม่ต้องระบุ ${missing[*]}" >&2
@@ -64,9 +66,13 @@ validate_ticket_meta() {
         echo "  --priority  Highest | High | Medium | Low | Lowest" >&2
         return 1
     fi
-    if [[ -n "$points" ]] && [[ ! "$points" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
-        echo "Error: --points must be a numeric value (e.g., 3 or 0.5)" >&2
-        return 1
+    if [[ -n "$points" ]]; then
+        case "$points" in
+            1|2|3|5|8) ;;
+            *)
+                echo "Error: --points must be one of 1, 2, 3, 5, 8 (got: $points)" >&2
+                return 1 ;;
+        esac
     fi
     case "$priority" in
         Highest|High|Medium|Low|Lowest) ;;
@@ -1035,6 +1041,23 @@ cmd_create_subtasks() {
     local count=0
     local total
     total=$(jq '. | length' "$file")
+
+    # ตรวจทุก item ก่อนสร้าง กันสร้างไปครึ่งเดียวแล้ว fail (รันซ้ำจะได้ตั๋วซ้ำ)
+    local idx=0 bad=0 v_labels v_points v_priority
+    while read -r item; do
+        idx=$((idx + 1))
+        v_labels=$(echo "$item" | jq -r 'if (.labels | type) == "array" then .labels | join(",") else .labels // "" end')
+        v_points=$(echo "$item" | jq -r '.points // ""')
+        v_priority=$(echo "$item" | jq -r '.priority // ""')
+        if ! validate_ticket_meta "$v_labels" "$v_points" "$v_priority" "Subtask" 2>/dev/null; then
+            echo "Error: item $idx ($(echo "$item" | jq -r '.summary // "?"')) needs labels, points (1,2,3,5,8) and priority (Highest|High|Medium|Low|Lowest)" >&2
+            bad=1
+        fi
+    done < <(jq -c '.[]' "$file")
+    if [[ $bad -ne 0 ]]; then
+        echo "Nothing created — fix $file and run again" >&2
+        return 1
+    fi
 
     echo "Creating $total subtasks under $parent_key..." >&2
 
