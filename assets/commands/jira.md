@@ -133,13 +133,20 @@ PROJ-125   Done         Update docs
 2. Issue Type (Task, Bug, Story, Epic)
 3. Summary (หัวข้อ)
 4. Description (รายละเอียด)
-5. Priority (Highest, High, Medium, Low, Lowest)
 ```
+
+Labels, story point และ priority ไม่ต้องถาม — Claude ประเมินเองแล้วแจ้งเหตุผลสั้นๆ หลังสร้าง (script ไม่ยอมสร้างตั๋วถ้าขาดค่าใดค่าหนึ่ง · Epic บังคับแค่ label เพราะหน้าสร้าง Epic ของ RUAYS ไม่มีช่อง priority / story point):
+- labels: ชื่อ repo ที่แก้ + หมวดงาน ตัวเล็กทั้งหมด เช่น `kol-wallet,deposit`
+- story point: 1 (≤ ครึ่งวัน) · 2 (~1 วัน) · 3 (2–3 วัน) · 5 (~1 สัปดาห์ หรือ 2 repo) · 8 (ใหญ่ ควรแตกตั๋ว)
+- priority: Highest (prod เสีย/เงินผิด/security) · High (กระทบผู้ใช้หรือ deadline ใกล้) · Medium (งานปกติ) · Low (ปรับปรุง/tech-debt) · Lowest (nice-to-have)
+
+รายละเอียดเต็มอยู่ที่ skill `jira` ใน dev-km หัวข้อ "ข้อมูลบังคับของตั๋วใหม่"
 
 **Step 2: สร้าง issue**
 
 ```bash
-./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[TYPE]"
+./scripts/jira-client.sh create "[PROJECT]" "[SUMMARY]" "[DESCRIPTION]" "[TYPE]" \
+  --labels "[labels]" --points [N] --priority [Priority]
 ```
 
 **Step 3: แสดงผล**
@@ -160,7 +167,7 @@ Type: [type]
 สร้าง Story พร้อม standard template
 
 ```bash
-./scripts/jira-client.sh create-story PROJ "Feature summary" --labels Backend,Player --due 2026-02-14
+./scripts/jira-client.sh create-story PROJ "Feature summary" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
 ```
 
 **Template Sections:**
@@ -181,7 +188,7 @@ Type: [type]
 สร้าง Epic พร้อม standard template (same as Story)
 
 ```bash
-./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels Backend --due 2026-02-28
+./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --due 2026-02-28
 ```
 
 ### Command: create-subtask-templated
@@ -190,7 +197,7 @@ Type: [type]
 
 ```bash
 ./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" \
-  --labels Backend,Player \
+  --labels kol-player,player --points 3 --priority Medium \
   --due 2026-02-10 \
   --blocked-by PROJ-120 \
   --blocks PROJ-125,PROJ-128
@@ -387,12 +394,12 @@ JIRA_PROJECT="PROJ"  # default project
 /jira create
 
 # Create Story/Epic with templates
-./scripts/jira-client.sh create-story PROJ "ระบบลดอัตราการจ่ายอัตโนมัติ" --labels Backend,Player --due 2026-02-14
-./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels Backend
+./scripts/jira-client.sh create-story PROJ "ระบบลดอัตราการจ่ายอัตโนมัติ" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
+./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend
 
 # Create subtasks with dependencies
-./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels Backend --blocks PROJ-125,PROJ-128
-./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 2: Win Processing" --labels Backend --blocked-by PROJ-124 --blocks PROJ-126
+./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocks PROJ-125,PROJ-128
+./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 2: Win Processing" --labels kol-backend --points 5 --priority High --blocked-by PROJ-124 --blocks PROJ-126
 
 # Add labels and links
 ./scripts/jira-client.sh add-labels PROJ-123 Backend Player game
