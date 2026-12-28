@@ -126,7 +126,7 @@ PROJ-125   Done         Update docs
 ### ข้อมูลบังคับของตั๋วใหม่ (ทุกคำสั่ง create)
 
 ตั๋วใหม่ทุกใบต้องมี **label, story point และ priority** — Claude ประเมินเองจากเนื้องาน แล้วแสดงค่าที่ใช้พร้อมเหตุผลสั้นๆ ในสรุปหลังสร้าง (ไม่ต้องถาม user ยกเว้นข้อมูลไม่พอจะประเมิน)
-`jira-client.sh` ปฏิเสธคำสั่ง create ที่ไม่มี `--labels`, `--points`, `--priority` (Epic ไม่บังคับ `--points`) · `--points` รับเฉพาะ 1, 2, 3, 5, 8 · `create-subtasks` ตรวจทุก item ก่อน ถ้ามี item ไหนขาดจะไม่สร้างเลยสักใบ ใช้ได้กับ `create`, `create-bug`, `create-story`, `create-epic`, `create-subtask`, `create-subtask-templated` และ `create-subtasks` (ใส่ `labels`, `points`, `priority` ในแต่ละ item ของ JSON)
+`jira-client.sh` ปฏิเสธคำสั่ง create ที่ไม่มี `--labels`, `--points`, `--priority` (Epic บังคับแค่ `--labels` — หน้าสร้าง Epic ของ RUAYS ไม่มีช่อง priority / story point ส่งไปจะได้ 400) · `--points` รับเฉพาะ 1, 2, 3, 5, 8 · `create-subtasks` ตรวจทุก item ก่อน ถ้ามี item ไหนขาดจะไม่สร้างเลยสักใบ ใช้ได้กับ `create`, `create-bug`, `create-story`, `create-epic`, `create-subtask`, `create-subtask-templated` และ `create-subtasks` (ใส่ `labels`, `points`, `priority` ในแต่ละ item ของ JSON)
 
 | ช่อง | ค่า | วิธีประเมิน |
 |---|---|---|
@@ -277,10 +277,10 @@ Priority: [priority] — [เหตุผลสั้นๆ]
 สร้าง Epic พร้อม standard template (same as Story)
 
 ```bash
-./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --priority High --due 2026-02-28
+./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --due 2026-02-28
 ```
 
-Epic บังคับ `--labels` และ `--priority` · `--points` ใส่ได้แต่ไม่บังคับ
+Epic บังคับแค่ `--labels` · ไม่ต้องส่ง `--priority` / `--points` เพราะหน้าสร้าง Epic ของ RUAYS ไม่มีสองช่องนี้ (ส่งไปจะได้ 400)
 
 ### Command: create-subtask-templated
 
@@ -491,7 +491,7 @@ JIRA_PROJECT="PROJ"  # default project
 
 # Create Story/Epic with templates
 ./scripts/jira-client.sh create-story PROJ "Feature summary" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
-./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend --priority High
+./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend
 
 # Create subtasks with dependencies
 ./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocks PROJ-125,PROJ-128

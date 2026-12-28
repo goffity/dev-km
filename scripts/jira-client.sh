@@ -49,7 +49,7 @@ validate_due_date() {
 }
 
 # ตั๋วใหม่ทุกใบต้องมี label, story point และ priority — ผู้สร้าง (คนหรือ Claude) ต้องประเมินเองก่อนสร้าง
-# Epic ไม่บังคับ story point (ค่ามาจากผลรวมของงานลูก)
+# Epic บังคับแค่ label: หน้าสร้าง Epic ของ RUAYS ไม่มีช่อง priority / story point (ส่งไปจะได้ 400)
 # usage: validate_ticket_meta <labels> <points> <priority> <issue_type>
 validate_ticket_meta() {
     local labels="$1" points="$2" priority="$3" issue_type="$4"
@@ -58,7 +58,7 @@ validate_ticket_meta() {
     local missing=()
     [[ -z "${labels//[[:space:],]/}" ]] && missing+=("--labels")
     [[ -z "$points" && "$type_lc" != "epic" ]] && missing+=("--points")
-    [[ -z "$priority" ]] && missing+=("--priority")
+    [[ -z "$priority" && "$type_lc" != "epic" ]] && missing+=("--priority")
     if [[ ${#missing[@]} -gt 0 ]]; then
         echo "Error: ตั๋วใหม่ต้องระบุ ${missing[*]}" >&2
         echo "  --labels    ชื่อ repo/service + หมวดงาน ตัวเล็กทั้งหมด เช่น kol-wallet,deposit" >&2
@@ -75,7 +75,7 @@ validate_ticket_meta() {
         esac
     fi
     case "$priority" in
-        Highest|High|Medium|Low|Lowest) ;;
+        ""|Highest|High|Medium|Low|Lowest) ;;
         *)
             echo "Error: --priority must be one of Highest, High, Medium, Low, Lowest (got: $priority)" >&2
             return 1 ;;
@@ -1504,7 +1504,7 @@ cmd_create_story() {
         }
         | if $due_date != "" then .fields.duedate = $due_date else . end
         | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
-        | .fields.priority = { name: $priority }
+        | if $priority != "" then .fields.priority = { name: $priority } else . end
         | .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))')
 
     local result
@@ -1756,7 +1756,7 @@ cmd_create_epic() {
     summary="${positional[1]:-}"
 
     if [[ -z "$project" ]] || [[ -z "$summary" ]]; then
-        echo "Usage: jira-client.sh create-epic <project> <summary> --labels L1,L2 [--points N] --priority P [--due YYYY-MM-DD]" >&2
+        echo "Usage: jira-client.sh create-epic <project> <summary> --labels L1,L2 [--due YYYY-MM-DD]" >&2
         return 1
     fi
 
@@ -1791,7 +1791,7 @@ cmd_create_epic() {
         }
         | if $due_date != "" then .fields.duedate = $due_date else . end
         | if $points != "" then .fields[$sp_field] = ($points | tonumber) else . end
-        | .fields.priority = { name: $priority }
+        | if $priority != "" then .fields.priority = { name: $priority } else . end
         | .fields.labels = ($labels | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))')
 
     local result
@@ -1993,14 +1993,15 @@ Configuration Commands:
   status                Show configuration status
 
 Issue Commands:
-  Every create command requires --labels, --points (1,2,3,5,8; optional for Epic) and
-  --priority (Highest|High|Medium|Low|Lowest). Estimate them before creating the ticket.
+  Every create command requires --labels, --points (1,2,3,5,8) and --priority
+  (Highest|High|Medium|Low|Lowest). Estimate them before creating the ticket.
+  Epic needs --labels only (the RUAYS Epic create screen has no priority / story point).
 
   create <project> <summary> [description] [type] --labels L1,L2 --points N --priority P [--assign me|accountId] [--due YYYY-MM-DD]
                         Create new issue (auto-assigns via prefix mapping)
   create-story <project> <summary> --labels L1,L2 --points N --priority P [--due YYYY-MM-DD]
                         Create Story with standard template
-  create-epic <project> <summary> --labels L1,L2 --priority P [--points N] [--due YYYY-MM-DD]
+  create-epic <project> <summary> --labels L1,L2 [--due YYYY-MM-DD]
                         Create Epic with standard template
   create-bug <project> <summary> [description|@file] --labels L1,L2 --points N --priority P [--assign me|accountId]
              [--root-cause text|@file] [--root-cause-in-ticket] [--system name] [--kb-dir path] [--no-kb]
@@ -2079,7 +2080,7 @@ Examples:
   jira-client.sh create-bug PROJ "[kol-wallet] Fix duplicate deposit" @/tmp/bug.md --labels kol-wallet,deposit,bug --points 3 --priority High
   jira-client.sh create PROJ "[kol-api] Add endpoint" "Details" Task --labels kol-backend,report --points 2 --priority Medium --assign me
   jira-client.sh create-story PROJ "New feature" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
-  jira-client.sh create-epic PROJ "Big initiative" --labels kol-backend --priority High
+  jira-client.sh create-epic PROJ "Big initiative" --labels kol-backend
   jira-client.sh create-subtask PROJ-123 "[kol-api] Implement handler" "## Details" --labels kol-backend --points 2 --priority Medium --due 2026-02-10
   jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocked-by PROJ-120
   jira-client.sh create-subtasks PROJ-123 subtasks.json

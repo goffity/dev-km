@@ -135,7 +135,7 @@ PROJ-125   Done         Update docs
 4. Description (รายละเอียด)
 ```
 
-Labels, story point และ priority ไม่ต้องถาม — Claude ประเมินเองแล้วแจ้งเหตุผลสั้นๆ หลังสร้าง (script ไม่ยอมสร้างตั๋วถ้าขาดค่าใดค่าหนึ่ง · Epic ไม่บังคับ story point):
+Labels, story point และ priority ไม่ต้องถาม — Claude ประเมินเองแล้วแจ้งเหตุผลสั้นๆ หลังสร้าง (script ไม่ยอมสร้างตั๋วถ้าขาดค่าใดค่าหนึ่ง · Epic บังคับแค่ label เพราะหน้าสร้าง Epic ของ RUAYS ไม่มีช่อง priority / story point):
 - labels: ชื่อ repo ที่แก้ + หมวดงาน ตัวเล็กทั้งหมด เช่น `kol-wallet,deposit`
 - story point: 1 (≤ ครึ่งวัน) · 2 (~1 วัน) · 3 (2–3 วัน) · 5 (~1 สัปดาห์ หรือ 2 repo) · 8 (ใหญ่ ควรแตกตั๋ว)
 - priority: Highest (prod เสีย/เงินผิด/security) · High (กระทบผู้ใช้หรือ deadline ใกล้) · Medium (งานปกติ) · Low (ปรับปรุง/tech-debt) · Lowest (nice-to-have)
@@ -188,7 +188,7 @@ Type: [type]
 สร้าง Epic พร้อม standard template (same as Story)
 
 ```bash
-./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --priority High --due 2026-02-28
+./scripts/jira-client.sh create-epic PROJ "Epic summary" --labels kol-backend --due 2026-02-28
 ```
 
 ### Command: create-subtask-templated
@@ -395,7 +395,7 @@ JIRA_PROJECT="PROJ"  # default project
 
 # Create Story/Epic with templates
 ./scripts/jira-client.sh create-story PROJ "ระบบลดอัตราการจ่ายอัตโนมัติ" --labels kol-player,player --points 5 --priority Medium --due 2026-02-14
-./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend --priority High
+./scripts/jira-client.sh create-epic PROJ "Big Feature Initiative" --labels kol-backend
 
 # Create subtasks with dependencies
 ./scripts/jira-client.sh create-subtask-templated PROJ-123 "Phase 1: Data Models" --labels kol-backend --points 3 --priority High --blocks PROJ-125,PROJ-128
