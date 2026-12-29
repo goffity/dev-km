@@ -71,3 +71,15 @@ grep -ri "<keyword>" kb/02-patterns/ kb/03-bugs/ kb/02-patterns/anti-patterns/ 2
 
 - มี entry → ทำตาม KB
 - ไม่มี → หยุดถาม user + เสนอแนะ + บันทึกใหม่
+
+## sugared-errorw-zapfield — อย่า flag `Errorw(..., zap.Error(err), "k", v)` ว่าเป็น `!BADKEY`
+
+**อาการที่เห็น:** Copilot บอกว่า `SugaredLogger.Errorw/Infow` รับเฉพาะ key/value คู่ การส่ง `zap.Error(err)`
+(`zap.Field`) เข้าไปจะทำให้ structured log พัง/มี `!BADKEY` → แนะนำให้เปลี่ยนเป็น `"error", err` หรือ `Desugar()`
+
+**ความจริง:** zap `sugar.go` `sweetenFields()` เช็ค `if f, ok := args[i].(Field); ok` แล้ว append ตรงๆ
+(v1.27.0 บรรทัด 410) — ปน `zap.Field` กับ key/value ได้ ไม่เกิด BADKEY. พิสูจน์ด้วย `zaptest/observer`:
+`s.Errorw("msg", zap.Error(errors.New("boom")), "transaction_id", "tx-1")` → `ContextMap() = map[error:boom transaction_id:tx-1]`
+เป็น pattern ที่ kb Observability Standards ใช้ (`GetLoggerFromContext(ctx).Errorw(..., zap.Error(err), ...)`)
+
+**สิ่งที่ต้องทำ:** reply 6.2 พร้อมอ้าง `sugar.go:410` + observer test — ห้ามแก้ตาม (เคสจริง: kol-wallet PR #1052, 2026-09-02)
