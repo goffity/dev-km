@@ -7,8 +7,10 @@ if ! tmux has-session -t "$S" 2>/dev/null; then
   tmux new-session -d -s "$S" -n workers -x 240 -y 60 -c "$PWD"
   tmux set-option -t "$S" pane-border-status top
   tmux set-option -t "$S" pane-border-format ' #{?#{@label},#{@label},#{pane_title}} '
-  # first pane is a placeholder shell; mp-new.sh reuses it for the first worker
-  tmux select-pane -t "$(tmux list-panes -t "$S:workers" -F '#{pane_id}' | head -1)" -T "(empty)"
+  # first pane is a placeholder shell; mp-new.sh reuses it for the first worker.
+  # Mark it with a pane option, not the title: the shell prompt (fish/zsh) rewrites pane_title right away,
+  # so a "(empty)" title was lost and every session kept an idle placeholder pane next to the workers.
+  tmux set-option -p -t "$(tmux list-panes -t "$S:workers" -F '#{pane_id}' | head -1)" @mp_empty 1
   echo "created tmux session '$S'"
 else
   echo "tmux session '$S' already exists"

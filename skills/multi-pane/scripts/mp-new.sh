@@ -24,9 +24,11 @@ elif top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
   # a shared main checkout: fine for read-only / QA panes, wrong for code changes
   echo "WARN: worker opens in the shared checkout $top on branch '$(git -C "$top" branch --show-current)' — pass --ticket KEY-123 if it will change code" >&2
 fi
-first=$(tmux list-panes -t "$S:workers" -F '#{pane_id} #{pane_title}' | awk '$2=="(empty)"{print $1; exit}')
+# reuse the placeholder pane from mp-init.sh (marked @mp_empty=1; older sessions used the title "(empty)")
+first=$(tmux list-panes -t "$S:workers" -F '#{pane_id} #{@mp_empty} #{pane_title}' | awk '$2=="1" || $3=="(empty)" {print $1; exit}')
 if [ -n "$first" ]; then
-  pid=$first; tmux send-keys -t "$pid" "cd $(printf %q "$cwd")" C-m
+  pid=$first; tmux set-option -p -u -t "$pid" @mp_empty 2>/dev/null || true
+  tmux send-keys -t "$pid" "cd $(printf %q "$cwd")" C-m
 else
   pid=$(tmux split-window -t "$S:workers" -c "$cwd" -P -F '#{pane_id}')
   tmux select-layout -t "$S:workers" tiled >/dev/null
